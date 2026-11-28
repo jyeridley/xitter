@@ -99,7 +99,7 @@ async function tick() {
 			where asset_type = 'stock' and not suspended returning id, price)
 			insert into market_history (company_id, price) select id, price from u returning company_id`;
 		// coins walk by their own kind: regular ones moderately, memecoins widely, a pegged one barely and back
-		// towards its peg. A coin keeps ten decimals and never goes under its own floor, not the stock floor.
+		// towards its peg. A coin keeps its own decimals and never goes under $1, not the stock floor.
 		const R = ASSET_PROFILES, P = (k: "crypto" | "memecoin") => R[k], PEG_STEP = PEG_PROFILE.step, PEG_PULL = PEG_PROFILE.pull;
 		const movedCoins = await sql`with u as (
 			update market_companies set
@@ -589,13 +589,14 @@ async function launchCoin(viewer: Viewer, b: any): Promise<string> {
 }
 
 type Starter = { name: string; ticker: string; type: "crypto" | "memecoin"; price: number; supply: number; peg?: number; file: string; description: string };
-// the exchange's own starter coins, verified: three regular coins (one pegged to $1) and two memecoins
+// the exchange's own starter coins, verified: three regular coins (one pegged near $100) and two memecoins.
+// Every coin's price is at least the $1 floor.
 export const STARTER_COINS: Starter[] = [
 	{ name: "Bloxcoin", ticker: "BLX", type: "crypto", price: 2.5, supply: 21_000_000, file: "blx", description: "The exchange's flagship coin: a scarce, fixed-supply asset for Bloxburg Politics." },
-	{ name: "Politicoin", ticker: "POLI", type: "crypto", price: 0.85, supply: 100_000_000, file: "poli", description: "A community coin for campaigns, councils and everyone who plays Bloxburg Politics." },
-	{ name: "Bloxburg Dollar", ticker: "BDOL", type: "crypto", price: 1, supply: 1_000_000_000, peg: 1, file: "bdol", description: "A stable-ish coin that tries to hold $1. It barely moves, and drifts back to its peg." },
-	{ name: "Dogeburg", ticker: "DBURG", type: "memecoin", price: 0.0004, supply: 69_000_000_000, file: "dburg", description: "Very town. Much vote. A memecoin that pumps, dumps and wags. High risk." },
-	{ name: "Pizzacoin", ticker: "PZZA", type: "memecoin", price: 0.00005, supply: 420_000_000_000, file: "pzza", description: "Every slice counts. A memecoin for the pizza place regulars. High risk." },
+	{ name: "Politicoin", ticker: "POLI", type: "crypto", price: 1, supply: 100_000_000, file: "poli", description: "A community coin for campaigns, councils and everyone who plays Bloxburg Politics." },
+	{ name: "Bloxburg Dollar", ticker: "BDOL", type: "crypto", price: 100, supply: 1_000_000_000, peg: 100, file: "bdol", description: "A stable-ish coin that tries to hold $100. It barely moves, and drifts back to its peg." },
+	{ name: "Dogeburg", ticker: "DBURG", type: "memecoin", price: 1, supply: 69_000_000_000, file: "dburg", description: "Very town. Much vote. A memecoin that pumps, dumps and wags. High risk." },
+	{ name: "Pizzacoin", ticker: "PZZA", type: "memecoin", price: 1, supply: 420_000_000_000, file: "pzza", description: "Every slice counts. A memecoin for the pizza place regulars. High risk." },
 ];
 // once: the starter coins are added only if their tickers are free, and never again after staff change or remove them
 export async function seedStarterCoins() {
@@ -625,6 +626,83 @@ export async function seedStarterCoins() {
 	if (added) {
 		changed++;
 		await log(`STARTER COINS ADDED ${added}`);
+	}
+}
+
+const BDOL_TICKER = "BDOL";
+const BDOL_PEG = 100;
+const BDOL_DESC = "A stable-ish coin that tries to hold $100. It barely moves, and drifts back to its peg.";
+const STEP_FLOOR = "crypto_floor_1";
+const STEP_BDOL = "bdol_peg_100";
+const STEP_GRANT = "bdol_signup_grant";
+
+// one BDOL, recorded as a system grant: it is not a trade, does not move the
+// price or cash, and is at most once per account (a unique grant row).
+async function grantBdol(db: typeof sql, userId: string): Promise<boolean> {
+	const [c] = await db`select id::text, price::float8 as price from market_companies where ticker = ${BDOL_TICKER} and asset_type <> 'stock' for update`;
+	if (!c) return false;
+	const [already] = await db`select 1 as n from market_txns where user_id = ${userId}::bigint and ticker = ${BDOL_TICKER} and side = 'grant'`;
+	if (already) return false;
+	const price = clampFor(Number(c.price), profileOf("crypto", BDOL_PEG));
+	try {
+		await db`insert into market_holdings (user_id, company_id, qty, cost) values (${userId}::bigint, ${c.id}::bigint, 1, 0)
+			on conflict (user_id, company_id) do update set qty = market_holdings.qty + 1`;
+		await db`insert into market_txns (user_id, side, ticker, qty, price, total, total_cents) values (${userId}::bigint, 'grant', ${BDOL_TICKER}, 1, ${price}, 0, 0)`;
+	} catch (e: any) {
+		// a concurrent grant for the same account: the unique index rejects the second txn
+		if (e && (e.code === "23505" || /duplicate|unique/i.test(String(e.message)))) return false;
+		throw e;
+	}
+	return true;
+}
+
+// new BSE sign-ups (password and Discord) each receive 1 BDOL the same way
+export async function grantSignupBdol(userId: string, db: typeof sql = sql): Promise<void> {
+	await grantBdol(db, userId);
+}
+
+// once: lift every coin under $1 up to the floor, reprice BDOL to $100 and its
+// peg to $100, and grant 1 BDOL to every existing account. Restarts do not repeat this.
+export async function applyCoinFloorAndBdolGrant() {
+	const done = async (name: string) => !!(await sql`select 1 as n from schema_steps where name = ${name}`)[0];
+	const mark = async (name: string) => { await sql`insert into schema_steps (name) values (${name}) on conflict do nothing`; };
+
+	if (!(await done(STEP_FLOOR))) {
+		const lifted = await sql`update market_companies
+			set price = ${COIN_FLOOR}, prev_close = greatest(prev_close, ${COIN_FLOOR}), fair = greatest(coalesce(fair, price)::float8, ${COIN_FLOOR}::float8)
+			where asset_type <> 'stock' and price::float8 < ${COIN_FLOOR}
+			returning id::text, ticker`;
+		for (const c of lifted) {
+			await sql`insert into market_history (company_id, price) values (${c.id}::bigint, ${COIN_FLOOR})`;
+		}
+		await mark(STEP_FLOOR);
+		if (lifted.length) {
+			changed++;
+			await log(`COIN FLOOR $1 APPLIED ${lifted.map((c: any) => c.ticker).join(",")}`);
+		}
+	}
+
+	if (!(await done(STEP_BDOL))) {
+		const [c] = await sql`select id::text, description from market_companies where ticker = ${BDOL_TICKER} and asset_type <> 'stock'`;
+		if (c) {
+			const desc = (typeof c.description === "string" && !c.description.includes("$1")) ? c.description : BDOL_DESC;
+			await sql`update market_companies set price = ${BDOL_PEG}, prev_close = ${BDOL_PEG}, fair = ${BDOL_PEG}, peg = ${BDOL_PEG}, description = ${desc} where id = ${c.id}::bigint`;
+			await sql`insert into market_history (company_id, price) values (${c.id}::bigint, ${BDOL_PEG})`;
+			changed++;
+			await log(`BDOL REPRICED $${BDOL_PEG} PEG $${BDOL_PEG}`);
+		}
+		await mark(STEP_BDOL);
+	}
+
+	if (!(await done(STEP_GRANT))) {
+		let n = 0;
+		await sql.begin(async (tx) => {
+			const people = await tx`select id::text from users where deactivated_at is null`;
+			for (const u of people) if (await grantBdol(tx as any, u.id)) n++;
+		});
+		await mark(STEP_GRANT);
+		changed++;
+		await log(`GRANTED 1 BDOL TO ${n} USERS`);
 	}
 }
 
@@ -1717,6 +1795,7 @@ async function bseSignUp(f: { username: string; name: string; password: string; 
 		if (taken) throw new Refusal("That username is taken.");
 		await tx`insert into users (id, screen_name, name, password_hash, bse_only, signup_source, signup_country)
 			values (${id}::bigint, ${screenName}, ${name}, ${hash}, true, 'BSE', ${f.country})`;
+		await grantBdol(tx as any, id);
 	});
 	forgetHeld();
 	return id;
@@ -2058,8 +2137,11 @@ async function discordCreate(d: { id: string; username: string; globalName: stri
 		// no password to type: the stored one is a hash of random bytes nobody has
 		const hash = await Bun.password.hash(randomBytes(32).toString("hex"));
 		try {
-			await sql`insert into users (id, screen_name, name, password_hash, bse_only, bse_passwordless, signup_source, discord_id, discord_avatar, discord_linked_at)
-				values (${id}::bigint, ${handle}, ${name}, ${hash}, true, true, 'BSE', ${d.id}, ${d.avatar}, now())`;
+			await sql.begin(async (tx) => {
+				await tx`insert into users (id, screen_name, name, password_hash, bse_only, bse_passwordless, signup_source, discord_id, discord_avatar, discord_linked_at)
+					values (${id}::bigint, ${handle}, ${name}, ${hash}, true, true, 'BSE', ${d.id}, ${d.avatar}, now())`;
+				await grantBdol(tx as any, id);
+			});
 			forgetHeld();
 			return id;
 		} catch {

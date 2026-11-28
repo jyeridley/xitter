@@ -2,6 +2,8 @@
 // may be, the launch settings and their limits, and the pump and dump odds.
 // Anything that touches a table lives in markets.ts next to trade().
 
+import { COIN_FLOOR } from "./markets-price";
+
 // ---------- launch settings (market_state keys, set by staff in /admin) ----------
 export const CRYPTO_DEFAULTS = {
 	launch_on: 1, // 1: signed-in users can launch a memecoin
@@ -26,8 +28,9 @@ export function settingsFrom(rows: Record<string, number | undefined>): CryptoSe
 	};
 }
 
-// the starting price of a launch: the starting market cap spread over the supply
-export const startPrice = (cap: number, supply: number) => Number((cap / supply).toPrecision(6));
+// the starting price of a launch: the starting market cap spread over the supply,
+// but never under the $1 coin floor
+export const startPrice = (cap: number, supply: number) => Math.max(COIN_FLOOR, Number((cap / Math.max(supply, 1)).toPrecision(6)));
 
 // ---------- tickers and names ----------
 export const COIN_TICKER = /^[A-Z][A-Z0-9]{2,7}$/;

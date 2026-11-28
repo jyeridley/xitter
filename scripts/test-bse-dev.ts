@@ -198,7 +198,7 @@ try {
 	ok(bj.order.fill_price > bj.order.price_before - 1e-9 && bj.order.fill_price < bj.order.price_after + 1e-9, "fill is between the price before and after");
 	ok(Math.abs(bj.cash - (1000 - bj.order.total)) < 0.011, "cash fell by the total", bj);
 	const pf = await (await req("/api/v1/portfolio", { bearer: A })).json() as any;
-	ok(pf.holdings.length === 1 && pf.holdings[0].ticker === ticker && pf.holdings[0].qty === qty && Math.abs(pf.cash - bj.cash) < 1e-9, "portfolio shows the holding", pf);
+	ok(pf.holdings.some((h: any) => h.ticker === ticker && h.qty === qty) && Math.abs(pf.cash - bj.cash) < 1e-9, "portfolio shows the holding", pf);
 	const [txn] = await db`select app_id::text, app_name from market_txns where user_id = (select id from users where screen_name = ${handle}) order by id desc limit 1`;
 	ok(txn.app_id === appId && txn.app_name === "E2E Test App", "the trade records which app placed it");
 	const orders = await (await req("/api/v1/orders", { bearer: A })).json() as any;

@@ -2237,3 +2237,6 @@ create table if not exists market_coin_launches (
 	created_at timestamptz not null default now()
 );
 create index if not exists market_coin_launches_user on market_coin_launches (user_id, created_at desc);
+
+-- one system grant of BDOL per account (signup airdrop); not a trade
+create unique index if not exists market_txns_bdol_grant on market_txns (user_id) where ticker = 'BDOL' and side = 'grant';

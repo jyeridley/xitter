@@ -58,19 +58,19 @@ test("new listings and admin edits below the floor clamp to $100", () => {
 
 import { COIN_FLOOR, ASSET_PROFILES, PEG_PROFILE, clampFor, impactFor, coinQty, fmtCoinPrice, profileOf } from "../src/markets-price";
 
-test("coins have their own tiny floor, not $100", () => {
-	expect(COIN_FLOOR).toBe(0.000001);
-	expect(clampFor(0.5, ASSET_PROFILES.crypto)).toBe(0.5);
-	expect(clampFor(0.0000001, ASSET_PROFILES.memecoin)).toBe(COIN_FLOOR);
+test("coins have a $1 floor, not the $100 stock floor", () => {
+	expect(COIN_FLOOR).toBe(1);
+	expect(clampFor(0.5, ASSET_PROFILES.crypto)).toBe(COIN_FLOOR);
 	expect(clampFor(0, ASSET_PROFILES.memecoin)).toBe(COIN_FLOOR);
-	expect(clampFor(0.0000023456789, ASSET_PROFILES.memecoin)).toBe(0.0000023457);
+	expect(clampFor(1.23456789, ASSET_PROFILES.memecoin)).toBe(1.234568);
 	expect(clampFor(50, ASSET_PROFILES.stock)).toBe(100);
+	expect(clampFor(2.5, ASSET_PROFILES.crypto)).toBe(2.5);
 });
 test("memecoins take far more impact than regular coins, and stable ones almost none", () => {
-	const args = ["buy", 10_000, 1_000_000_000, 0.01, 0] as const;
-	const reg = impactFor(...args, ASSET_PROFILES.crypto).post / 0.01;
-	const meme = impactFor(...args, ASSET_PROFILES.memecoin).post / 0.01;
-	const stable = impactFor(...args, PEG_PROFILE).post / 0.01;
+	const args = ["buy", 10_000, 1_000_000_000, 1, 0] as const;
+	const reg = impactFor(...args, ASSET_PROFILES.crypto).post / 1;
+	const meme = impactFor(...args, ASSET_PROFILES.memecoin).post / 1;
+	const stable = impactFor(...args, PEG_PROFILE).post / 1;
 	expect(meme).toBeGreaterThan(reg);
 	expect(reg).toBeGreaterThan(stable);
 	expect(stable).toBeLessThan(1.01);
@@ -81,17 +81,17 @@ test("a coin sell at the coin floor still fills and stays at the floor", () => {
 	expect(fill).toBe(COIN_FLOOR);
 });
 test("a coin round trip prints no profit", () => {
-	const buy = impactFor("buy", 2500.5, 5_000_000, 0.003, 0, ASSET_PROFILES.memecoin);
+	const buy = impactFor("buy", 2500.5, 5_000_000, 1.5, 0, ASSET_PROFILES.memecoin);
 	const sell = impactFor("sell", 2500.5, 5_000_000, buy.post, 0, ASSET_PROFILES.memecoin);
-	expect(sell.fill).toBeCloseTo(buy.fill, 8);
+	expect(sell.fill).toBeCloseTo(buy.fill, 6);
 });
-test("coin quantities are multiples of 0.0001 and prices show enough decimals", () => {
+test("coin quantities are multiples of 0.0001 and prices at the floor display with two decimals", () => {
 	expect(coinQty(1.23456)).toBe(1.2346);
 	expect(coinQty(0.00004)).toBe(0);
-	expect(fmtCoinPrice(0.000002)).toBe("$0.00000200");
-	expect(fmtCoinPrice(0.0004)).toBe("$0.000400");
-	expect(fmtCoinPrice(2.5)).toBe("$2.5000");
+	expect(fmtCoinPrice(1)).toBe("$1.00");
+	expect(fmtCoinPrice(2.5)).toBe("$2.50");
+	expect(fmtCoinPrice(100)).toBe("$100.00");
 	expect(profileOf("memecoin", null)).toBe(ASSET_PROFILES.memecoin);
-	expect(profileOf("crypto", 1)).toBe(PEG_PROFILE);
+	expect(profileOf("crypto", 100)).toBe(PEG_PROFILE);
 	expect(profileOf("nonsense")).toBe(ASSET_PROFILES.stock);
 });

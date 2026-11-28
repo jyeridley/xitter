@@ -655,10 +655,10 @@ ${code(`{"error":"access_denied","error_description":"…"}`)}
 curl "${o}/api/v1/markets?type=coin"`)}
 ${code(`{ "companies": [ { "ticker": "BURG", "name": "Bloxburg Social", "type": "stock", "sector": "Technology", "price": 114.55, "prev_close": 100,
   "change_pct": 14.55, "shares": 1000000, "market_cap": 114550000, "volume": 55549, "suspended": false, "verified": true },
-  { "ticker": "DBURG", "name": "DogeBurg", "type": "memecoin", "sector": null, "price": 0.00042, "prev_close": 0.0004,
-  "change_pct": 5, "shares": 100000000000, "market_cap": 42000000, "volume": 912000, "suspended": false, "verified": true,
+  { "ticker": "DBURG", "name": "DogeBurg", "type": "memecoin", "sector": null, "price": 1.04, "prev_close": 1,
+  "change_pct": 4, "shares": 69000000000, "market_cap": 71760000, "volume": 912000, "suspended": false, "verified": true,
   "community": false, "stable": false, "frozen": false, "creator": null } ] }`)}
-<p>For coins, <code class="i">shares</code> is the total supply, <code class="i">community</code> is true for coins launched by members, <code class="i">stable</code> is true for a stable-ish coin that holds near its starting price, and <code class="i">creator</code> is the launching account's handle. Prices can be tiny, so read them as numbers and not as 2-decimal money.</p>
+<p>For coins, <code class="i">shares</code> is the total supply, <code class="i">community</code> is true for coins launched by members, <code class="i">stable</code> is true for a stable-ish coin that holds near its starting price, and <code class="i">creator</code> is the launching account's handle. Coin prices never go below $1. Read them as numbers; they display to two decimal places.</p>
 <h3>GET /markets/{ticker} <span class="tag">public</span></h3>
 <p>One company, with its price history (oldest first). <code class="i">?points=</code> up to 500.</p>${code(`curl "${o}/api/v1/markets/BURG?points=100"`)}
 ${code(`{ "ticker": "BURG", "name": "…", "price": 114.55, "description": "…", "listed_at": "2026-11-20T…Z",
@@ -678,7 +678,7 @@ ${code(`{ "order": { "id": "21265…", "ticker": "BURG", "side": "buy", "qty": 2
     "price_before": 114.6, "price_after": 114.83, "app": "My App" }, "cash": 770.6 }`)}
 
 <h2 id="orders">How orders work</h2>
-<p>Orders use exactly the same path as the website, so everything on the site applies: <b>price impact</b> (a buy pushes the price up, a sell pushes it down, more when other people are piling in), a <b>$100 price floor for stocks</b> (coins have their own tiny floor of $0.000001 and move more per trade, memecoins most of all), and balance checks (you can't spend more cash than the account has or sell shares it doesn't hold). An order fills at the <b>midpoint</b> between the price before and after its own impact. Each order records which app placed it. The account must have accepted the Money terms once on the BSE site.</p>
+<p>Orders use exactly the same path as the website, so everything on the site applies: <b>price impact</b> (a buy pushes the price up, a sell pushes it down, more when other people are piling in), a <b>$100 price floor for stocks</b> (coins have their own $1 price floor and move more per trade, memecoins most of all), and balance checks (you can't spend more cash than the account has or sell shares it doesn't hold). An order fills at the <b>midpoint</b> between the price before and after its own impact. Each order records which app placed it. The account must have accepted the Money terms once on the BSE site.</p>
 
 <p>Coins use the same balance and orders as stocks: <code class="i">POST /orders</code> with a coin's ticker, <code class="i">GET /portfolio</code> lists coin holdings (with a <code class="i">type</code>), and <code class="i">GET /orders</code> includes coin orders. Frozen and delisted coins refuse orders. Launching a memecoin is done on the BSE website only.</p>
 

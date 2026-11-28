@@ -9,9 +9,10 @@ test("settings fall back to the defaults and stay inside their limits", () => {
 	expect(s.feeCents).toBe(0);
 	expect(s.perDay).toBe(2);
 });
-test("start price is the cap over the supply and stays above the coin floor at the largest supply", () => {
-	expect(startPrice(2_000_000, 1_000_000_000)).toBe(0.002);
-	expect(startPrice(2_000_000, 1_000_000_000_000)).toBeGreaterThanOrEqual(0.000001);
+test("start price is the cap over the supply, or $1 if that would go under the floor", () => {
+	expect(startPrice(2_000_000, 1_000_000)).toBe(2);
+	expect(startPrice(2_000_000, 1_000_000_000)).toBe(1);
+	expect(startPrice(2_000_000, 1_000_000_000_000)).toBe(1);
 });
 test("tickers: shape, reserved real coins, look-alike crude words, impersonation", () => {
 	expect(tickerProblem("MOON")).toBeNull();

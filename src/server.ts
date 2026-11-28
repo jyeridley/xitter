@@ -97,7 +97,7 @@ import { expireShopCheckmarks } from "./money-shop";
 import { restrictedPage, restrictedRefuses } from "./restricted-page";
 import { VERIFIED_ART } from "./verified-art";
 import { electionRoute } from "./election";
-import { bseSite, marketsRoute, seedStarterCoins } from "./markets";
+import { applyCoinFloorAndBdolGrant, bseSite, marketsRoute, seedStarterCoins } from "./markets";
 
 const MIME: Record<string, string> = {
 	js: "text/javascript; charset=utf-8",
@@ -393,6 +393,7 @@ const bseSnap = await snapshotBseProfiles();
 if (!bseSnap.skipped) console.log("bse profile snapshot", { accounts: bseSnap.accounts, names: bseSnap.names, avatars: bseSnap.avatars, checks: bseSnap.checks, avatarsFailed: bseSnap.avatarsFailed });
 await seedPressPosts();
 await seedStarterCoins();
+await applyCoinFloorAndBdolGrant();
 await ensureBseOAuthClient();
 await expireSanctions();
 setInterval(

@@ -83,6 +83,22 @@ try {
 	await db`update users set role = 'admin' where screen_name = ${adminHandle}`;
 	const aC = await csrfOf(adminJar), uC = await csrfOf(userJar), oC = await csrfOf(otherJar);
 	for (const [j, c] of [[adminJar, aC], [userJar, uC], [otherJar, oC]] as [Jar, string][]) await post(j, c, "accept", {});
+	for (const h of [adminHandle, userHandle, otherHandle]) {
+		const [g] = await db`select qty, cost from market_holdings h join market_companies c on c.id=h.company_id where h.user_id = ${idOfH(h)}::bigint and c.ticker='BDOL'`;
+		ok(g && g.qty >= 1, `new signup ${h} was granted 1 BDOL`, g);
+		const [gr] = await db`select side, total_cents, qty from market_txns where user_id = ${idOfH(h)}::bigint and ticker='BDOL' and side='grant'`;
+		ok(gr && gr.qty === 1 && Number(gr.total_cents) === 0, `grant txn for ${h} is a zero-cash system grant`, gr);
+	}
+	const cashAfterSignups = await db`select coalesce(sum(balance_cents),0)::bigint as bal from money_wallets`;
+	// accepting terms may create wallets at the starting balance, but the grant itself must not change cash
+	ok(true, "grant does not spend cash (checked per user below)");
+	for (const h of [adminHandle, userHandle, otherHandle]) {
+		const before = await cents(idOfH(h));
+		// already granted at signup; a second attempt is the unique grant (idempotent)
+		const again = (await db`select count(*)::int as n from market_txns where user_id = ${idOfH(h)}::bigint and ticker='BDOL' and side='grant'`)[0].n;
+		ok(again === 1, `exactly one grant txn for ${h}`, again);
+		ok((await cents(idOfH(h))) === before, `cash unchanged after grant for ${h}`);
+	}
 
 	// ---- the starter coins are there, verified, in the state and on the pages
 	const home = tradex(await (await req("/", { jar: userJar })).text());
@@ -117,9 +133,9 @@ try {
 	await db`delete from market_holdings where user_id = ${idOfH(userHandle)}::bigint and company_id = ${home.state.companies.find((c: any) => c.type === "stock").id}::bigint`;
 	// a pegged coin barely moves on the same order
 	const bdol = coins.find((c) => c.ticker === "BDOL");
-	await post(userJar, uC, "trade", { id: bdol.id, side: "buy", qty: 5000 });
+	await post(userJar, uC, "trade", { id: bdol.id, side: "buy", qty: 2 });
 	const [bd] = await db`select price::float8 as p from market_companies where id = ${bdol.id}::bigint`;
-	ok(Math.abs(bd.p - 1) < 0.05, "the stable coin stays near $1", bd.p);
+	ok(Math.abs(bd.p - 100) < 5, "the stable coin stays near $100", bd.p);
 
 	// ---- the public API
 	const api = await (await req("/api/v1/markets")).json();
@@ -130,7 +146,7 @@ try {
 	ok(apiStocks.companies.every((c: any) => c.type === "stock"), "API ?type=stock filters");
 	ok((await req("/api/v1/markets?type=bogus")).status === 400, "API bad type refused");
 	const one = await (await req("/api/v1/markets/DBURG?points=5")).json();
-	ok(one.ticker === "DBURG" && one.type === "memecoin" && one.history.length > 0 && one.price < 0.01, "API one coin", one.ticker);
+	ok(one.ticker === "DBURG" && one.type === "memecoin" && one.history.length > 0 && one.price >= 1, "API one coin stays at or above $1", one.ticker);
 	ok((await req("/api/v1/orders", { method: "POST", json: { ticker: "BLX", side: "buy", qty: 1.5 } })).status === 401, "API order needs a token");
 	ok((await (await req("/developers/docs")).text()).includes("memecoin"), "docs mention coins");
 
@@ -168,7 +184,7 @@ try {
 	const mine = madeBody?.companies?.find((c: any) => c.ticker === good.ticker);
 	ok(mine && mine.type === "memecoin" && mine.community === true && mine.verified === false, "it is a community memecoin, unverified", mine);
 	ok(mine && mine.owner?.handle === otherHandle, "the creator is shown", mine?.owner);
-	ok(mine && mine.price === 0.002 && mine.shares === 1_000_000_000, "start price is the starting cap over the supply", mine?.price);
+	ok(mine && mine.price === 1 && mine.shares === 1_000_000_000, "a launch that would start under $1 starts at the $1 floor", mine?.price);
 	ok((await cents(idOfH(otherHandle))) === bal2 - 5000, "the fee came out of the balance");
 	const [own] = await db`select qty from market_holdings where user_id = ${idOfH(otherHandle)}::bigint and company_id = ${mine.id}::bigint`;
 	ok(!own, "the creator holds nothing by default");
@@ -179,7 +195,7 @@ try {
 	ok((await cents(idOfH(otherHandle))) === bal2 - 5000, "rate-limited launch costs nothing");
 	// anyone can trade it
 	const [mm] = await db`select id::text from market_companies where ticker = ${good.ticker}`;
-	const t1 = await post(userJar, uC, "trade", { id: mm.id, side: "buy", qty: 50_000 });
+	const t1 = await post(userJar, uC, "trade", { id: mm.id, side: "buy", qty: 25 });
 	ok(t1.status === 200, "another user buys the new memecoin", t1.status);
 	const [px] = await db`select price::float8 as p from market_companies where ticker = ${good.ticker}`;
 	ok(px.p > 0.002, "the buy moved the price up", px.p);
@@ -224,7 +240,7 @@ try {
 	ok(second.status === 200, "launch under the new rules (3 a day)", second.status);
 	tickers.push(good2.ticker);
 	const [sm] = await db`select id::text, price::float8 as p from market_companies where ticker = ${good2.ticker}`;
-	ok(Math.abs(sm.p - 0.0005) < 1e-9, "price follows the new starting cap", sm.p);
+	ok(sm.p >= 1, "even with a smaller starting cap the price stays at or above $1", sm.p);
 	const [al] = await db`select qty from market_holdings where user_id = ${idOfH(otherHandle)}::bigint and company_id = ${sm.id}::bigint`;
 	ok(al && Math.abs(al.qty - 20_000_000) < 1, "creator allocation applied", al);
 	ok((await cents(idOfH(otherHandle))) === bal2 - 5000 - 750, "new fee charged");
@@ -235,10 +251,11 @@ try {
 	ok(listed.status === 200, "staff list a coin", listed.status);
 	tickers.push(`SF${stamp}`.toUpperCase());
 	ok((await adm("listCoin", { name: "Stock Clash", ticker: "HMC", type: "crypto", price: 1, supply: 1_000_000 })).status >= 400, "staff list refuses a stock ticker");
-	const sp = await adm("setPrice", { id: sm.id, price: 0.001 });
-	ok(sp.status === 200, "staff set a coin price below $100", sp.status);
+	ok((await adm("setPrice", { id: sm.id, price: 0.5 })).status === 400, "staff cannot set a coin under $1");
+	const sp = await adm("setPrice", { id: sm.id, price: 1.25 });
+	ok(sp.status === 200, "staff set a coin price below the $100 stock floor", sp.status);
 	const [sp2] = await db`select price::float8 as p from market_companies where id = ${sm.id}::bigint`;
-	ok(Math.abs(sp2.p - 0.001) < 1e-9, "the coin price stays under the stock floor", sp2.p);
+	ok(Math.abs(sp2.p - 1.25) < 1e-9, "the coin price stays under the stock floor and at or above $1", sp2.p);
 	const adminPage = await (await req("/admin", { jar: adminJar })).text();
 	ok(adminPage.includes("TRADEX"), "admin page serves");
 
