@@ -314,10 +314,12 @@ async function revokeRoute(req: Request): Promise<Response> {
 const apiJson = (body: unknown, status = 200, extra: Record<string, string> = {}) => cors(Response.json(body, { status, headers: { "cache-control": "no-store", ...extra } }));
 const apiFail = (status: number, code: string, message: string, extra: Record<string, string> = {}) => apiJson({ error: { code, message } }, status, extra);
 const money = (n: number) => Math.round(n * 1e6) / 1e6;
+const TYPES = ["stock", "crypto", "memecoin"];
 const companyOut = (c: any) => ({
-	ticker: c.ticker, name: c.name, sector: c.sector || null, price: Number(c.price), prev_close: Number(c.prev_close),
+	ticker: c.ticker, name: c.name, type: c.asset_type ?? "stock", sector: c.sector || null, price: Number(c.price), prev_close: Number(c.prev_close),
 	change_pct: Number(c.prev_close) ? money(((Number(c.price) - Number(c.prev_close)) / Number(c.prev_close)) * 100) : 0,
 	shares: Number(c.shares), market_cap: money(Number(c.price) * Number(c.shares)), volume: Number(c.volume), suspended: !!c.suspended,
+	verified: !!c.verified, ...((c.asset_type ?? "stock") === "stock" ? {} : { community: !!c.community, stable: c.peg != null, frozen: !!c.suspended, creator: c.creator_handle ?? null }),
 });
 
 async function apiRoute(req: Request, p: string, d: Deps): Promise<Response> {
@@ -340,17 +342,22 @@ async function apiRoute(req: Request, p: string, d: Deps): Promise<Response> {
 	const ok = (body: unknown, status = 200) => apiJson(body, status, lh);
 	const fail = (status: number, code: string, message: string) => apiFail(status, code, message, lh);
 
-	if (!parts.length) return ok({ name: "Bloxburg Stock Exchange API", version: 1, docs: `${requestOrigin(req)}/developers/docs`, endpoints: ["GET /api/v1/markets", "GET /api/v1/markets/{ticker}", "GET /api/v1/me", "GET /api/v1/portfolio", "GET /api/v1/orders", "POST /api/v1/orders"] });
+	if (!parts.length) return ok({ name: "Bloxburg Stock Exchange API", version: 1, docs: `${requestOrigin(req)}/developers/docs`, endpoints: ["GET /api/v1/markets", "GET /api/v1/markets/{ticker}", "GET /api/v1/me", "GET /api/v1/portfolio", "GET /api/v1/orders", "POST /api/v1/orders"], asset_types: TYPES });
 
 	if ((parts[0] === "markets" || parts[0] === "companies") && parts.length === 1 && req.method === "GET") {
-		const rows = await sql`select ticker, name, sector, price, prev_close, shares, volume, suspended from market_companies order by ticker`;
+		const want = (new URL(req.url).searchParams.get("type") ?? "").toLowerCase();
+		if (want && !TYPES.includes(want) && want !== "coin") return fail(400, "invalid_type", 'type is "stock", "crypto", "memecoin" or "coin" (crypto and memecoins).');
+		const rows = await sql`select c.ticker, c.name, c.sector, c.price, c.prev_close, c.shares, c.volume, c.suspended, c.asset_type, c.verified, c.community, c.peg, u.screen_name as creator_handle
+			from market_companies c left join users u on u.id = c.owner_id
+			where not c.delisted and (${want} = '' or c.asset_type = ${want} or (${want} = 'coin' and c.asset_type <> 'stock')) order by c.ticker`;
 		return ok({ companies: rows.map(companyOut) });
 	}
 	if ((parts[0] === "markets" || parts[0] === "companies") && parts.length === 2 && req.method === "GET") {
 		const ticker = parts[1].toUpperCase();
-		if (!/^[A-Z]{2,6}$/.test(ticker)) return fail(404, "not_found", "No such company.");
-		const [c] = await sql`select id::text, ticker, name, sector, description, price, prev_close, shares, volume, suspended, listed_at from market_companies where ticker = ${ticker}`;
-		if (!c) return fail(404, "not_found", "No such company.");
+		if (!/^[A-Z][A-Z0-9]{1,7}$/.test(ticker)) return fail(404, "not_found", "No such company.");
+		const [c] = await sql`select c.id::text, c.ticker, c.name, c.sector, c.description, c.price, c.prev_close, c.shares, c.volume, c.suspended, c.listed_at, c.asset_type, c.verified, c.community, c.peg, c.delisted, u.screen_name as creator_handle
+			from market_companies c left join users u on u.id = c.owner_id where c.ticker = ${ticker}`;
+		if (!c || c.delisted) return fail(404, "not_found", "No such company.");
 		const points = Math.min(500, Math.max(1, Math.floor(Number(new URL(req.url).searchParams.get("points") ?? 200)) || 200));
 		const hist = await sql`select t, price from (select id, t, price from market_history where company_id = ${c.id}::bigint order by id desc limit ${points}) x order by id`;
 		return ok({ ...companyOut(c), description: c.description || "", listed_at: new Date(c.listed_at).toISOString(), history: hist.map((h: any) => ({ t: new Date(h.t).toISOString(), price: Number(h.price) })) });
@@ -368,10 +375,10 @@ async function apiRoute(req: Request, p: string, d: Deps): Promise<Response> {
 	if ((parts[0] === "portfolio" || parts[0] === "holdings") && parts.length === 1 && req.method === "GET") {
 		const denied = need("read");
 		if (denied) return denied;
-		const rows = await sql`select c.ticker, c.name, c.price::float8 as price, h.qty, h.cost from market_holdings h join market_companies c on c.id = h.company_id where h.user_id = ${token!.user_id}::bigint and h.qty > 0 order by c.ticker`;
+		const rows = await sql`select c.ticker, c.name, c.asset_type, c.price::float8 as price, h.qty, h.cost from market_holdings h join market_companies c on c.id = h.company_id where h.user_id = ${token!.user_id}::bigint and h.qty > 0 order by c.ticker`;
 		const holdings = rows.map((r: any) => {
 			const value = r.qty * r.price, pnl = value - r.cost;
-			return { ticker: r.ticker, name: r.name, qty: Number(r.qty), avg_cost: r.qty ? money(r.cost / r.qty) : 0, cost: money(r.cost), price: r.price, value: money(value), pnl: money(pnl), pnl_pct: r.cost ? money((pnl / r.cost) * 100) : 0 };
+			return { ticker: r.ticker, name: r.name, type: r.asset_type, qty: Number(r.qty), avg_cost: r.qty ? money(r.cost / r.qty) : 0, cost: money(r.cost), price: r.price, value: money(value), pnl: money(pnl), pnl_pct: r.cost ? money((pnl / r.cost) * 100) : 0 };
 		});
 		const cents = await balanceOf(token!.user_id), equity = holdings.reduce((t: number, h: any) => t + h.value, 0);
 		return ok({ cash: cents / 100, equity: money(equity), total: money(cents / 100 + equity), holdings });
@@ -392,9 +399,12 @@ async function apiRoute(req: Request, p: string, d: Deps): Promise<Response> {
 		}
 		const ticker = String(body.ticker ?? "").trim().toUpperCase(), side = String(body.side ?? "").toLowerCase();
 		const qty = typeof qtyRaw === "number" ? qtyRaw : Number(qtyRaw);
-		if (!/^[A-Z]{2,6}$/.test(ticker)) return fail(400, "invalid_ticker", "ticker is required, like BURG.");
+		if (!/^[A-Z][A-Z0-9]{1,7}$/.test(ticker)) return fail(400, "invalid_ticker", "ticker is required, like BURG or BLX.");
 		if (side !== "buy" && side !== "sell") return fail(400, "invalid_side", 'side is "buy" or "sell".');
-		if (!Number.isInteger(qty) || qty < 1 || qty > 1e9) return fail(400, "invalid_qty", "qty is a whole number of shares, 1 or more.");
+		if (!Number.isFinite(qty) || qty <= 0 || qty > 1e13) return fail(400, "invalid_qty", "qty is a number above 0: whole shares for stocks, up to 4 decimal places for coins.");
+		const [kind] = await sql`select asset_type from market_companies where ticker = ${ticker}`;
+		if (kind && kind.asset_type === "stock" && (!Number.isInteger(qty) || qty > 1e9)) return fail(400, "invalid_qty", "qty is a whole number of shares, 1 or more.");
+		if (kind && kind.asset_type !== "stock" && Math.abs(qty * 1e4 - Math.round(qty * 1e4)) > 1e-6) return fail(400, "invalid_qty", "qty for a coin has at most 4 decimal places.");
 		try {
 			const t = await d.trade({ id: token!.user_id }, { ticker, side, qty }, { id: token!.app_id, name: token!.app_name });
 			const cents = await balanceOf(token!.user_id);
@@ -641,9 +651,14 @@ ${code(`{"error":"access_denied","error_description":"…"}`)}
 <h2 id="api">Endpoints</h2>
 <p>Base <code class="i">${e(o)}/api/v1</code>. Everything is JSON. Send <code class="i">Authorization: Bearer &lt;token&gt;</code> where a scope is listed. CORS is open, so you can call it from a browser.</p>
 <h3>GET /markets <span class="tag">public</span></h3>
-<p>Every listed company with its price. <code class="i">/companies</code> is an alias.</p>${code(`curl ${o}/api/v1/markets`)}
-${code(`{ "companies": [ { "ticker": "BURG", "name": "Bloxburg Social", "sector": "Technology", "price": 114.55, "prev_close": 100,
-  "change_pct": 14.55, "shares": 1000000, "market_cap": 114550000, "volume": 55549, "suspended": false } ] }`)}
+<p>Every listed company and coin with its price. Each has a <code class="i">type</code>: <code class="i">stock</code>, <code class="i">crypto</code> or <code class="i">memecoin</code>. Filter with <code class="i">?type=stock</code>, <code class="i">?type=crypto</code>, <code class="i">?type=memecoin</code>, or <code class="i">?type=coin</code> for crypto and memecoins together. Delisted coins are left out. <code class="i">/companies</code> is an alias.</p>${code(`curl ${o}/api/v1/markets
+curl "${o}/api/v1/markets?type=coin"`)}
+${code(`{ "companies": [ { "ticker": "BURG", "name": "Bloxburg Social", "type": "stock", "sector": "Technology", "price": 114.55, "prev_close": 100,
+  "change_pct": 14.55, "shares": 1000000, "market_cap": 114550000, "volume": 55549, "suspended": false, "verified": true },
+  { "ticker": "DBURG", "name": "DogeBurg", "type": "memecoin", "sector": null, "price": 0.00042, "prev_close": 0.0004,
+  "change_pct": 5, "shares": 100000000000, "market_cap": 42000000, "volume": 912000, "suspended": false, "verified": true,
+  "community": false, "stable": false, "frozen": false, "creator": null } ] }`)}
+<p>For coins, <code class="i">shares</code> is the total supply, <code class="i">community</code> is true for coins launched by members, <code class="i">stable</code> is true for a stable-ish coin that holds near its starting price, and <code class="i">creator</code> is the launching account's handle. Prices can be tiny, so read them as numbers and not as 2-decimal money.</p>
 <h3>GET /markets/{ticker} <span class="tag">public</span></h3>
 <p>One company, with its price history (oldest first). <code class="i">?points=</code> up to 500.</p>${code(`curl "${o}/api/v1/markets/BURG?points=100"`)}
 ${code(`{ "ticker": "BURG", "name": "…", "price": 114.55, "description": "…", "listed_at": "2026-11-20T…Z",
@@ -656,14 +671,16 @@ ${code(`{ "cash": 885.4, "equity": 114.6, "total": 1000, "holdings": [ { "ticker
   "price": 114.6, "value": 114.6, "pnl": 0, "pnl_pct": 0 } ] }`)}
 <h3>GET /orders <span class="tag">read</span></h3><p>The account's last 50 orders, with the app that placed each (null: the website).</p>${code(`curl ${o}/api/v1/orders -H "Authorization: Bearer $TOKEN"`)}
 <h3>POST /orders <span class="tag">trade</span></h3>
-<p><code class="i">qty</code> is a whole number of shares.</p>${code(`curl -X POST ${o}/api/v1/orders \\
+<p><code class="i">qty</code> is a whole number of shares for a stock. For a coin it is any amount above 0 with up to 4 decimal places (for example <code class="i">0.5</code> or <code class="i">12500.25</code>), and the order has to be worth at least one cent.</p>${code(`curl -X POST ${o}/api/v1/orders \\
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \\
   -d '{"ticker":"BURG","side":"buy","qty":2}'`)}
 ${code(`{ "order": { "id": "21265…", "ticker": "BURG", "side": "buy", "qty": 2, "fill_price": 114.7, "total": 229.4,
     "price_before": 114.6, "price_after": 114.83, "app": "My App" }, "cash": 770.6 }`)}
 
 <h2 id="orders">How orders work</h2>
-<p>Orders use exactly the same path as the website, so everything on the site applies: <b>price impact</b> (a buy pushes the price up, a sell pushes it down, more when other people are piling in), a <b>$100 price floor</b>, and balance checks (you can't spend more cash than the account has or sell shares it doesn't hold). An order fills at the <b>midpoint</b> between the price before and after its own impact. Each order records which app placed it. The account must have accepted the Money terms once on the BSE site.</p>
+<p>Orders use exactly the same path as the website, so everything on the site applies: <b>price impact</b> (a buy pushes the price up, a sell pushes it down, more when other people are piling in), a <b>$100 price floor for stocks</b> (coins have their own tiny floor of $0.000001 and move more per trade, memecoins most of all), and balance checks (you can't spend more cash than the account has or sell shares it doesn't hold). An order fills at the <b>midpoint</b> between the price before and after its own impact. Each order records which app placed it. The account must have accepted the Money terms once on the BSE site.</p>
+
+<p>Coins use the same balance and orders as stocks: <code class="i">POST /orders</code> with a coin's ticker, <code class="i">GET /portfolio</code> lists coin holdings (with a <code class="i">type</code>), and <code class="i">GET /orders</code> includes coin orders. Frozen and delisted coins refuse orders. Launching a memecoin is done on the BSE website only.</p>
 
 <h2 id="errors">Errors and limits</h2>
 <p>Errors are JSON with the right HTTP status: <code class="i">{ "error": { "code": "…", "message": "…" } }</code></p>

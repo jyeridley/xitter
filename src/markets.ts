@@ -35,8 +35,9 @@ import { serveAvatar } from "./media";
 import { GUEST_ID } from "./blocks";
 import { art, artType } from "./verified-art";
 import { acceptDisclaimer, balanceOf, disclaimerAccepted, disclaimerText, economy } from "./money";
-import { PRICE_FLOOR, MAX_PRICE, clampPrice, impactOf } from "./markets-price";
-import { ImageError, companyImage, imageFrom, storeAccountPhoto, removeStoredPhoto } from "./markets-images";
+import { PRICE_FLOOR, MAX_PRICE, clampPrice, impactOf, clampFor, impactFor, profileOf, PEG_PROFILE, fmtCoinPrice, coinQty, COIN_QTY_MIN, ASSET_PROFILES, COIN_FLOOR, isAssetType, type AssetType } from "./markets-price";
+import { CRYPTO_DEFAULTS, LIMITS, PUMP_DOWN, PUMP_ODDS, PUMP_UP, SETTING_KEYS, SUPPLY_MAX, SUPPLY_MIN, nameKey, nameProblem, pumpMove, settingsFrom, startPrice, tickerProblem, type CryptoSettings } from "./markets-crypto";
+import { ImageError, companyImage, imageFrom, processImage, storeAccountPhoto, removeStoredPhoto } from "./markets-images";
 import { changeUsername } from "./account-settings";
 import { hit, limitedResponse } from "./ratelimit";
 import { DevError, connectedApps, connectedAppsHtml, devRoute, revokeFromAccount, type Deps as DevDeps, type TradeResult } from "./markets-dev";
@@ -68,7 +69,7 @@ const json = (v: unknown, status = 200) => Response.json(v, { status, headers: {
 const fail = (message: string, status = 400) => json({ error: message }, status);
 const fmt = (n: number) => "$" + Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 // a share price: four decimals under a dollar, where its moves are
-const fmtP = (n: number) => (n < 1 ? "$" + Number(n).toFixed(4) : fmt(n));
+const fmtP = (n: number) => (n < 1 ? fmtCoinPrice(Number(n)) : fmt(n));
 const big = (n: number) => (n >= 1e12 ? "$" + (n / 1e12).toFixed(2) + "T" : n >= 1e9 ? "$" + (n / 1e9).toFixed(2) + "B" : n >= 1e6 ? "$" + (n / 1e6).toFixed(2) + "M" : fmt(n));
 const pct = (a: number, b: number) => (b ? ((a - b) / b) * 100 : 0);
 const sg = (x: number) => (x >= 0 ? "+" : "") + x.toFixed(2) + "%";
@@ -95,12 +96,27 @@ async function tick() {
 				fair = least(${MAX_PRICE}, greatest(${PRICE_FLOOR}, coalesce(fair, price::float8) * exp(random_normal(0, ${FAIR_DRIFT})))),
 				price = greatest(${PRICE_FLOOR}, least(${MAX_PRICE}, round((price::float8 * exp(random_normal(0, ${STEP}) + ${PULL} * ln(coalesce(fair, price::float8) / price::float8)))::numeric, 6))),
 				volume = volume + floor(power(random(), 2) * greatest(12, shares / 20000.0))::bigint
-			where not suspended returning id, price)
+			where asset_type = 'stock' and not suspended returning id, price)
 			insert into market_history (company_id, price) select id, price from u returning company_id`;
+		// coins walk by their own kind: regular ones moderately, memecoins widely, a pegged one barely and back
+		// towards its peg. A coin keeps ten decimals and never goes under its own floor, not the stock floor.
+		const R = ASSET_PROFILES, P = (k: "crypto" | "memecoin") => R[k], PEG_STEP = PEG_PROFILE.step, PEG_PULL = PEG_PROFILE.pull;
+		const movedCoins = await sql`with u as (
+			update market_companies set
+				fair = case when peg is not null then least(${MAX_PRICE}::float8, greatest(${COIN_FLOOR}::float8, peg * exp(random_normal(0, 0.0004))))
+					else least(${MAX_PRICE}::float8, greatest(${COIN_FLOOR}::float8, coalesce(fair, price::float8) * exp(random_normal(0, case asset_type when 'memecoin' then ${P("memecoin").drift}::float8 else ${P("crypto").drift}::float8 end)))) end,
+				price = greatest(${COIN_FLOOR}::float8, least(${MAX_PRICE}::float8, round((price::float8 * exp(
+					random_normal(0, case when peg is not null then ${PEG_STEP}::float8 when asset_type = 'memecoin' then ${P("memecoin").step}::float8 else ${P("crypto").step}::float8 end)
+					+ (case when peg is not null then ${PEG_PULL}::float8 when asset_type = 'memecoin' then ${P("memecoin").pull}::float8 else ${P("crypto").pull}::float8 end)
+						* ln(greatest(${COIN_FLOOR}::float8, coalesce(fair, price::float8)) / price::float8)))::numeric, 10))),
+				volume = volume + floor(power(random(), 2) * greatest(12, shares / 20000.0))::bigint
+			where asset_type <> 'stock' and not suspended and not delisted returning id, price)
+			insert into market_history (company_id, price) select id, price from u returning company_id`;
+		if (moved.length || movedCoins.length) changed++;
 		if (moved.length) {
-			await sql`insert into market_index (value) select coalesce(sum(price * shares), 0)::float8 from market_companies`;
-			changed++;
+			await sql`insert into market_index (value) select coalesce(sum(price * shares), 0)::float8 from market_companies where asset_type = 'stock'`;
 		}
+		await coinShocks();
 		await newsShocks();
 		if (++ticks % 30 === 1) await prune();
 	} catch (e) {
@@ -114,30 +130,31 @@ async function tick() {
 // is flat) looks like it has been trading for a while. Prices only; nobody's
 // shares or Money are touched.
 const normal = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
-function pastWalk(price: number, n: number): number[] {
+function pastWalk(price: number, n: number, kind: AssetType = "stock", peg?: number | null): number[] {
+	const prof = profileOf(kind, peg);
 	const out = [price];
 	let p = price;
 	for (let i = 1; i < n; i++) {
-		p = Math.max(PRICE_FLOOR, p * Math.exp(-(normal() * STEP * 1.6) + 0.04 * Math.log(price / p)));
-		out.unshift(Number(p.toFixed(6)));
+		p = Math.max(prof.floor, p * Math.exp(-(normal() * prof.step * 1.6) + 0.04 * Math.log(price / p)));
+		out.unshift(Number(p.toFixed(prof.dp)));
 	}
 	return out;
 }
-async function seedHistory(db: typeof sql, id: string, price: number, n = SEED) {
-	const walk = pastWalk(price, n), now = Date.now();
+async function seedHistory(db: typeof sql, id: string, price: number, n = SEED, kind: AssetType = "stock", peg?: number | null) {
+	const walk = pastWalk(price, n, kind, peg), now = Date.now();
 	const ts = walk.map((_, i) => new Date(now - (n - 1 - i) * 2000 - 1000).toISOString());
 	await db`insert into market_history (company_id, t, price) select ${id}, t::timestamptz, p::numeric from unnest(${ts}::text[], ${walk.map(String)}::text[]) as x(t, p)`;
 	return walk;
 }
 // companies whose chart is flat or nearly empty get a past; then a flat market-cap line is redrawn from them
 async function revive() {
-	const flat = await sql`select c.id::text, c.price::float8 as price from market_companies c
+	const flat = await sql`select c.id::text, c.price::float8 as price, c.asset_type, c.peg from market_companies c
 		where (select count(distinct h.price) from market_history h where h.company_id = c.id) <= 3
 			or (select count(*) from market_history h where h.company_id = c.id) < 20`;
 	for (const c of flat) {
 		await sql.begin(async (tx) => {
 			await tx`delete from market_history where company_id = ${c.id}`;
-			await seedHistory(tx, c.id, c.price);
+			await seedHistory(tx, c.id, c.price, SEED, isAssetType(c.asset_type) ? c.asset_type : "stock", c.peg);
 			await tx`update market_companies set volume = greatest(volume, floor(shares * (0.004 + random() * 0.008))::bigint) where id = ${c.id}`;
 		});
 	}
@@ -150,14 +167,14 @@ async function redrawIndex() {
 		await tx`delete from market_index`;
 		await tx`insert into market_index (t, value)
 			select g.t, coalesce(sum(coalesce((select h.price from market_history h where h.company_id = c.id and h.t <= g.t order by h.t desc limit 1), c.price) * c.shares), 0)::float8
-			from (select distinct date_trunc('second', t) as t from market_history order by 1 desc limit ${INDEX}) g cross join market_companies c group by g.t order by g.t`;
+			from (select distinct date_trunc('second', t) as t from market_history order by 1 desc limit ${INDEX}) g cross join (select * from market_companies where asset_type = 'stock') c group by g.t order by g.t`;
 	});
 }
 // a new listing opens with a past: its chart, a day's worth of volume, a headline, and the market-cap line follows
-async function listedWithHistory(db: typeof sql, id: string, price: number, name: string, ticker: string) {
-	const walk = await seedHistory(db, id, price);
+async function listedWithHistory(db: typeof sql, id: string, price: number, name: string, ticker: string, kind: AssetType = "stock", peg?: number | null) {
+	const walk = await seedHistory(db, id, price, SEED, kind, peg);
 	await db`update market_companies set prev_close = ${walk[0]}, fair = ${price}, volume = floor(shares * (0.004 + random() * 0.008))::bigint where id = ${id}`;
-	await db`insert into market_headlines (text, cat, ticker) values (${`${name} (${ticker}) lists on the BSE at ${fmt(price)}`}, 'Corporate', ${ticker})`;
+	await db`insert into market_headlines (text, cat, ticker) values (${`${name} (${ticker}) lists on the BSE at ${fmtP(price)}`}, ${kind === "stock" ? "Corporate" : "Markets"}, ${ticker})`;
 	setTimeout(() => redrawIndex().then(() => changed++).catch(() => {}), 500);
 }
 // flat charts get their past first, then the clock starts
@@ -184,7 +201,7 @@ const SHOCK_DOWN = [
 	(n: string, t: string, p: number) => `${n} (${t}) slides ${p}% after investors rush for the exit`,
 ];
 async function newsShocks() {
-	const rows = (await sql`select id::text, ticker, name, price::float8 from market_companies where not suspended`) as { id: string; ticker: string; name: string; price: number }[];
+	const rows = (await sql`select id::text, ticker, name, price::float8 from market_companies where not suspended and asset_type = 'stock'`) as { id: string; ticker: string; name: string; price: number }[];
 	for (const c of rows) {
 		if (Math.random() >= SHOCK_ODDS) continue;
 		const shock = 0.1 + Math.random() * 0.3;
@@ -200,6 +217,26 @@ async function newsShocks() {
 	}
 }
 
+// Memecoins now and then pump or dump on their own, and regular coins rarely do. The
+// price jumps, takes a point on its chart, and a coin staff have verified gets a headline.
+async function coinShocks() {
+	const rows = (await sql`select id::text, ticker, name, price::float8, asset_type, verified from market_companies
+		where asset_type <> 'stock' and not suspended and not delisted and peg is null`) as { id: string; ticker: string; name: string; price: number; asset_type: AssetType; verified: boolean }[];
+	for (const c of rows) {
+		const kind = c.asset_type === "memecoin" ? "memecoin" : "crypto";
+		if (Math.random() >= PUMP_ODDS[kind]) continue;
+		const { up, pct: pc } = pumpMove(kind);
+		const price = clampFor(c.price * (up ? 1 + pc / 100 : 1 - pc / 100), profileOf(c.asset_type));
+		await sql`update market_companies set price = ${price}, fair = ${price} where id = ${c.id}`;
+		await sql`insert into market_history (company_id, price) values (${c.id}, ${price})`;
+		if (c.verified) {
+			const lines = up ? PUMP_UP : PUMP_DOWN;
+			await sql`insert into market_headlines (text, cat, ticker, breaking) values (${lines[Math.floor(Math.random() * lines.length)]!(c.name, c.ticker, pc)}, 'Markets', ${c.ticker}, ${pc >= 40})`;
+		}
+		changed++;
+	}
+}
+
 async function log(action: string, viewer?: Viewer) {
 	await sql`insert into market_logs (action) values (${viewer ? `${action} · @${viewer.screen_name}` : action})`;
 	await sql`delete from market_logs where id <= (select id from market_logs order by id desc offset ${LOGS} limit 1)`;
@@ -209,8 +246,8 @@ async function event(name: string, detail: string, viewer: Viewer) {
 	await log(`EVENT ${name} · ${detail}`, viewer);
 }
 // the original's reprice(): a new price, a point on its chart, a log line
-async function reprice(id: string, ticker: string, price: number, why: string, viewer: Viewer) {
-	const p = clampPrice(price);
+async function reprice(id: string, ticker: string, price: number, why: string, viewer: Viewer, kind: AssetType = "stock", peg?: number | null) {
+	const p = clampFor(price, profileOf(kind, peg));
 	await sql`update market_companies set price = ${p}, fair = ${p} where id = ${id}`;
 	await sql`insert into market_history (company_id, price) values (${id}, ${p})`;
 	await log(`${ticker} ${fmtP(p)} (${why})`, viewer);
@@ -228,7 +265,7 @@ const pfpOf = (url: string | null | undefined): string => {
 };
 // organisations and governments have square pictures across the site, people round ones (model.ts pictureShape)
 const squareBadge = (t: string | null | undefined) => t === "business" || t === "government";
-type Company = { id: string; name: string; ticker: string; logo: string; img: string; sq: boolean; price: number; prevClose: number; shares: number; volume: number; listed: number; suspended: boolean; verified: boolean; sector: string; description: string; owner: Owner | null; holders: any[]; holderCount: number; trades: any[]; hist: [number, number][] };
+type Company = { type: AssetType; community: boolean; delisted: boolean; stable: boolean; k: number; id: string; name: string; ticker: string; logo: string; img: string; sq: boolean; price: number; prevClose: number; shares: number; volume: number; listed: number; suspended: boolean; verified: boolean; sector: string; description: string; owner: Owner | null; holders: any[]; holderCount: number; trades: any[]; hist: [number, number][] };
 type Shared = { companies: Company[]; index: [number, number][]; headlines: any[]; events: any[]; gap: number };
 let cache: { key: number; at: number; value: Promise<Shared> } | undefined;
 
@@ -238,7 +275,7 @@ async function loadShared(): Promise<Shared> {
 	const PERSON = sql`u.screen_name as handle, coalesce(nullif(u.bse_name, ''), u.name) as name, u.bse_only, u.bse_verified_type as badge,
 		u.bse_avatar_url as avatar`;
 	const [rows, hist, index, headlines, events, gap, holders, trades] = await Promise.all([
-		sql`select c.id::text, c.name, c.ticker, c.logo_v, c.logo is not null as has_logo, c.price::float8, c.prev_close::float8, c.shares::float8, c.volume::float8, (extract(epoch from c.listed_at) * 1000)::float8 as listed, c.suspended, c.verified,
+		sql`select c.id::text, c.name, c.ticker, c.logo_v, c.logo is not null as has_logo, c.price::float8, c.prev_close::float8, c.shares::float8, c.volume::float8, (extract(epoch from c.listed_at) * 1000)::float8 as listed, c.suspended, c.verified, c.asset_type, c.community, c.delisted, c.peg is not null as stable,
 			coalesce(c.sector, '') as sector, coalesce(c.description, '') as description, u.id::text as owner_id, u.screen_name as owner_handle, coalesce(nullif(u.bse_name, ''), u.name) as owner_name, u.bse_only as owner_bse,
 			u.bse_verified_type as owner_badge, u.bse_avatar_url as owner_avatar
 			from market_companies c left join users u on u.id = c.owner_id and u.status <> 'suspended' and u.deactivated_at is null order by c.id`,
@@ -274,6 +311,7 @@ async function loadShared(): Promise<Shared> {
 			const owner: Owner | null = c.owner_id ? { id: c.owner_id, handle: c.owner_handle, name: c.owner_name, bse: !!c.owner_bse, link: null, badge: c.owner_badge ?? null, avatar: pfpOf(c.owner_avatar), custom: !!c.owner_avatar, sq: squareBadge(c.owner_badge) } : null;
 			// the company's own logo only; the founder's picture sits next to their name, never as the stock
 			return {
+			type: (isAssetType(c.asset_type) ? c.asset_type : "stock") as AssetType, community: !!c.community, delisted: !!c.delisted, stable: !!c.stable, k: profileOf(c.asset_type, c.stable ? 1 : null).impactK,
 			id: c.id, name: c.name, ticker: c.ticker, logo, img: companyImage(logo), sq: true,
 			price: c.price, prevClose: c.prev_close, shares: c.shares, volume: c.volume, listed: c.listed, suspended: c.suspended, verified: !!c.verified,
 			sector: c.sector, description: c.description,
@@ -309,7 +347,7 @@ async function account(viewer: Viewer) {
 			from users u where u.id = ${viewer.id}`,
 		sql`select company_id::text as id, qty, cost from market_holdings where user_id = ${viewer.id}`,
 		sql`select side, ticker, qty, price::float8, coalesce(total_cents::float8 / 100, total::float8) as total, (extract(epoch from created_at) * 1000)::float8 as t from market_txns where user_id = ${viewer.id} order by id desc limit 100`,
-		sql`select count(*)::int as n from market_companies where owner_id = ${viewer.id}`,
+		sql`select count(*)::int as n from market_companies where owner_id = ${viewer.id} and asset_type = 'stock'`,
 	]);
 	// the wallet is only made (with the instance's starting balance) once Money is on
 	const cents = on ? await balanceOf(viewer.id) : null;
@@ -333,6 +371,19 @@ async function account(viewer: Viewer) {
 	};
 }
 
+// what the coin pages and the launch form need: the launch rules and how many launches this account has used today
+async function cryptoPublic(viewer: Viewer | undefined) {
+	const cfg = await cryptoCfg();
+	let used = 0;
+	if (viewer) {
+		const [n] = await sql`select count(*)::int as n from market_coin_launches where user_id = ${viewer.id}::bigint and created_at > now() - interval '24 hours'`;
+		used = n.n;
+	}
+	return {
+		launchOn: cfg.launchOn, fee: cfg.feeCents / 100, creatorPct: cfg.creatorPct, perDay: cfg.perDay, startCap: cfg.startCap, used,
+		supplyMin: SUPPLY_MIN, supplyMax: SUPPLY_MAX, qtyMin: COIN_QTY_MIN, floor: COIN_FLOOR,
+	};
+}
 async function state(viewer: Viewer | undefined) {
 	const [s, me] = await Promise.all([shared(), viewer ? account(viewer) : null]);
 	const on = moneyOn();
@@ -340,6 +391,7 @@ async function state(viewer: Viewer | undefined) {
 		...s, me, admin: isAdmin(viewer), instance: settings().instance_name,
 		money: { on, name: coinName(), disclaimer: on && me && !me.accepted ? disclaimerText() : null },
 		sectors: SECTORS,
+		crypto: await cryptoPublic(viewer),
 		// the instance's own checkmark art (verified-art.ts), the pictures the rest of the site shows
 		checks: { blue: art("blue"), gold: art("gold"), grey: art("grey") },
 	};
@@ -359,9 +411,9 @@ class Refusal extends Error {
 async function trade(viewer: { id: string }, body: any, app?: { id: string; name: string }): Promise<TradeResult> {
 	if (!moneyOn()) throw new Refusal("Trading opens once Money is turned on.");
 	const side = body?.side === "sell" ? "sell" : body?.side === "buy" ? "buy" : null;
-	const q = Math.floor(Number(body?.qty));
+	const rawQ = Number(body?.qty);
 	if (!side) throw new Refusal("Choose buy or sell");
-	if (!(q > 0) || q > 1e9) throw new Refusal("Enter a quantity");
+	if (!(rawQ > 0) || rawQ > 1e13) throw new Refusal("Enter a quantity");
 	const [me] = await sql`select status from users where id = ${viewer.id}`;
 	if (me?.status === "restricted") throw new Refusal("Your account can't trade right now.");
 	if (!(await disclaimerAccepted(viewer.id))) throw new Refusal(`Accept the ${coinName()} terms first.`);
@@ -370,17 +422,26 @@ async function trade(viewer: { id: string }, body: any, app?: { id: string; name
 	let result!: TradeResult;
 	await sql.begin(async (tx) => {
 		const [c] = byTicker
-			? await tx`select id::text, ticker, price::float8, shares, suspended from market_companies where ticker = ${byTicker} for update`
-			: await tx`select id::text, ticker, price::float8, shares, suspended from market_companies where id = ${idOf(body?.id)} for update`;
+			? await tx`select id::text, ticker, price::float8, shares, suspended, delisted, asset_type, peg from market_companies where ticker = ${byTicker} for update`
+			: await tx`select id::text, ticker, price::float8, shares, suspended, delisted, asset_type, peg from market_companies where id = ${idOf(body?.id)} for update`;
 		if (!c) throw new Refusal("Company not found");
-		if (c.suspended) throw new Refusal("This listing is suspended");
+		const coin = c.asset_type !== "stock";
+		if (c.delisted) throw new Refusal("This coin has been delisted");
+		if (c.suspended) throw new Refusal(coin ? "This coin is frozen" : "This listing is suspended");
+		// stocks trade in whole shares; coins in multiples of 0.0001, down to a cent's worth
+		if (!coin && app && !Number.isInteger(rawQ)) throw new Refusal("Stocks trade in whole shares");
+		const q = coin ? coinQty(rawQ) : Math.floor(rawQ);
+		if (!(q > 0) || (!coin && q > 1e9)) throw new Refusal(coin ? `The smallest order is ${COIN_QTY_MIN} of a coin` : "Enter a quantity");
+		if (coin && q > Number(c.shares)) throw new Refusal("That's more than the whole supply");
+		const prof = profileOf(c.asset_type, c.peg);
 		const recent = await tx`select user_id::text as id from market_txns where ticker = ${c.ticker} and side = ${side} and created_at > now() - interval '15 minutes' and user_id <> ${viewer.id}::bigint`;
 		const sameSide = new Set((recent as { id: string }[]).map((r) => r.id)).size;
-		const { post, fill } = impactOf(side, q, Number(c.shares), c.price, sameSide);
+		const { post, fill } = coin ? impactFor(side, q, Number(c.shares), c.price, sameSide, prof) : impactOf(side, q, Number(c.shares), c.price, sameSide);
 		await tx`insert into money_wallets (user_id, balance_cents) values (${viewer.id}::bigint, ${economy().starting_cents}) on conflict (user_id) do nothing`;
 		const [w] = await tx`select balance_cents::bigint as cents from money_wallets where user_id = ${viewer.id}::bigint for update`;
 		const cents = Math.round(q * fill * 100);
 		if (!Number.isSafeInteger(cents) || cents < 0 || (side === "buy" && cents <= 0)) throw new Refusal("That order is too big");
+		if (coin && cents < 1) throw new Refusal("That order is worth less than a cent. Trade a little more.");
 		if (side === "buy") {
 			if (cents > Number(w.cents)) throw new Refusal("You don't have enough money for that.");
 			await tx`update money_wallets set balance_cents = balance_cents - ${cents} where user_id = ${viewer.id}::bigint`;
@@ -388,13 +449,13 @@ async function trade(viewer: { id: string }, body: any, app?: { id: string; name
 				on conflict (user_id, company_id) do update set qty = market_holdings.qty + excluded.qty, cost = market_holdings.cost + excluded.cost`;
 		} else {
 			const [h] = await tx`select qty, cost from market_holdings where user_id = ${viewer.id} and company_id = ${c.id} for update`;
-			if (!h || h.qty < q) throw new Refusal("You don't have that many shares");
+			if (!h || (coin ? h.qty + 1e-6 < q : h.qty < q)) throw new Refusal(coin ? "You don't have that many coins" : "You don't have that many shares");
 			const avg = h.cost / h.qty;
-			if (h.qty - q < 0.0001) await tx`delete from market_holdings where user_id = ${viewer.id} and company_id = ${c.id}`;
+			if (h.qty - q < (coin ? 1e-6 : 0.0001)) await tx`delete from market_holdings where user_id = ${viewer.id} and company_id = ${c.id}`;
 			else await tx`update market_holdings set qty = qty - ${q}, cost = cost - ${avg * q} where user_id = ${viewer.id} and company_id = ${c.id}`;
 			await tx`update money_wallets set balance_cents = balance_cents + ${cents} where user_id = ${viewer.id}::bigint`;
 		}
-		await tx`update market_companies set volume = volume + ${q}, price = ${post}, fair = ${post} where id = ${c.id}`;
+		await tx`update market_companies set volume = volume + round(${q}::float8)::bigint, price = ${post}, fair = ${post} where id = ${c.id}`;
 		await tx`insert into market_history (company_id, price) values (${c.id}, ${post})`;
 		const [tx2] = await tx`insert into market_txns (user_id, side, ticker, qty, price, total, total_cents, app_id, app_name)
 			values (${viewer.id}, ${side}, ${c.ticker}, ${q}, ${fill}, ${cents / 100}, ${cents}, ${app ? app.id : null}, ${app ? app.name : null}) returning id::text`;
@@ -432,7 +493,7 @@ async function register(viewer: Viewer, b: any) {
 	await sql.begin(async (tx) => {
 		// one account's listings counted under a lock of its own, so two at once can't both fit
 		await tx`select pg_advisory_xact_lock(hashtext(${`market-list:${viewer.id}`}))`;
-		const [n] = await tx`select count(*)::int as n from market_companies where owner_id = ${viewer.id}`;
+		const [n] = await tx`select count(*)::int as n from market_companies where owner_id = ${viewer.id} and asset_type = 'stock'`;
 		if (n.n >= OWN_MAX) throw new Refusal(`You can list up to ${OWN_MAX} companies`);
 		const [c] = await tx`insert into market_companies (name, ticker, price, prev_close, shares, owner_id, sector, description, logo, logo_type)
 			values (${name}, ${tk}, ${p}, ${p}, ${sh}, ${viewer.id}, ${sector}, ${description}, ${logo?.bytes ?? null}, ${logo?.type ?? null}) on conflict (ticker) do nothing returning id`;
@@ -459,6 +520,114 @@ async function editCompany(viewer: Viewer, b: any) {
 	await log(`EDITED ${c.ticker}`, viewer);
 }
 
+// ---------- crypto: coins and memecoins ----------
+
+async function cryptoCfg(): Promise<CryptoSettings> {
+	const rows = await sql`select key, value from market_state where key like 'crypto\_%'`;
+	return settingsFrom(Object.fromEntries((rows as { key: string; value: number }[]).map((r) => [r.key, Number(r.value)])));
+}
+async function setState(key: string, value: number) {
+	await sql`insert into market_state (key, value) values (${key}, ${value}) on conflict (key) do update set value = excluded.value`;
+}
+// a launch checked against everything already listed: a name that reads the same as one that exists is refused too
+async function nameTaken(db: typeof sql, name: string): Promise<boolean> {
+	const key = nameKey(name);
+	if (!key) return true;
+	const [r] = await db`select 1 as n from market_companies where regexp_replace(lower(name), '[^a-z0-9]', '', 'g') = ${key} limit 1`;
+	return !!r;
+}
+// any signed-in account can launch a memecoin: it pays the launch fee from its balance (burnt), the coin starts at a
+// low price (the starting market cap over the supply), unverified, and the creator is named on its page
+async function launchCoin(viewer: Viewer, b: any): Promise<string> {
+	if (!moneyOn()) throw new Refusal("Launching opens once Money is turned on.");
+	const cfg = await cryptoCfg();
+	if (!cfg.launchOn && !isAdmin(viewer)) throw new Refusal("Memecoin launches are paused right now.", 403);
+	const [u] = await sql`select status from users where id = ${viewer.id}`;
+	if (!u || u.status === "restricted" || u.status === "suspended") throw new Refusal("Your account can't launch a coin right now.", 403);
+	if (!(await disclaimerAccepted(viewer.id))) throw new Refusal(`Accept the ${coinName()} terms first.`);
+	const rawName = String(b.name ?? "").replace(/\s+/g, " ").trim();
+	const nameBad = nameProblem(rawName);
+	if (nameBad) throw new Refusal(nameBad);
+	const name = cleanText(rawName, 40);
+	const tk = String(b.ticker ?? "").trim().toUpperCase();
+	const tickerBad = tickerProblem(tk);
+	if (tickerBad) throw new Refusal(tickerBad);
+	const description = cleanText(b.description, 200);
+	if (description.length < 10) throw new Refusal("Describe the coin in a sentence.");
+	const supply = Math.floor(Number(b.supply));
+	if (!(supply >= SUPPLY_MIN && supply <= SUPPLY_MAX)) throw new Refusal(`The supply is between ${SUPPLY_MIN.toLocaleString("en-US")} and ${SUPPLY_MAX.toLocaleString("en-US")} coins.`);
+	let logo: { bytes: Buffer; type: string } | undefined;
+	try { const im = await imageFrom(b.logo, "logo"); if (im) logo = { bytes: im.bytes, type: im.type }; }
+	catch (e) { if (e instanceof ImageError) throw new Refusal(e.message); throw e; }
+	const price = clampFor(startPrice(cfg.startCap, supply), ASSET_PROFILES.memecoin);
+	let ticker = tk;
+	await sql.begin(async (tx) => {
+		// one account's launches counted under a lock of its own, so two at once can't both fit
+		await tx`select pg_advisory_xact_lock(hashtext(${`market-launch:${viewer.id}`}))`;
+		if (!isAdmin(viewer)) {
+			const [n] = await tx`select count(*)::int as n from market_coin_launches where user_id = ${viewer.id}::bigint and created_at > now() - interval '24 hours'`;
+			if (n.n >= cfg.perDay) throw new Refusal(cfg.perDay ? `You can launch ${cfg.perDay} coin${cfg.perDay === 1 ? "" : "s"} every 24 hours. Try again later.` : "Memecoin launches are paused right now.", 429);
+		}
+		if (await nameTaken(tx as any, name)) throw new Refusal("A coin or company with that name is already listed.");
+		await tx`insert into money_wallets (user_id, balance_cents) values (${viewer.id}::bigint, ${economy().starting_cents}) on conflict (user_id) do nothing`;
+		const [w] = await tx`select balance_cents::bigint as cents from money_wallets where user_id = ${viewer.id}::bigint for update`;
+		const fee = isAdmin(viewer) ? 0 : cfg.feeCents;
+		if (fee > Number(w.cents)) throw new Refusal(`Launching costs ${fmt(cfg.feeCents / 100)}. You don't have enough money.`);
+		const [c] = await tx`insert into market_companies (name, ticker, price, prev_close, shares, owner_id, description, logo, logo_type, asset_type, community, verified)
+			values (${name}, ${ticker}, ${price}, ${price}, ${supply}, ${viewer.id}::bigint, ${description}, ${logo?.bytes ?? null}, ${logo?.type ?? null}, 'memecoin', true, false)
+			on conflict (ticker) do nothing returning id::text`;
+		if (!c) throw new Refusal("That ticker is already listed.");
+		if (fee > 0) await tx`update money_wallets set balance_cents = balance_cents - ${fee} where user_id = ${viewer.id}::bigint`;
+		await tx`insert into market_coin_launches (user_id, ticker, fee_cents) values (${viewer.id}::bigint, ${ticker}, ${fee})`;
+		await listedWithHistory(tx as any, c.id, price, name, ticker, "memecoin");
+		// the creator's starting allocation (none unless staff turn it on), held at no cost
+		const alloc = coinQty(supply * (cfg.creatorPct / 100));
+		if (alloc > 0) await tx`insert into market_holdings (user_id, company_id, qty, cost) values (${viewer.id}::bigint, ${c.id}::bigint, ${alloc}, 0)`;
+	});
+	await log(`LAUNCHED ${tk}`, viewer);
+	return ticker;
+}
+
+type Starter = { name: string; ticker: string; type: "crypto" | "memecoin"; price: number; supply: number; peg?: number; file: string; description: string };
+// the exchange's own starter coins, verified: three regular coins (one pegged to $1) and two memecoins
+export const STARTER_COINS: Starter[] = [
+	{ name: "Bloxcoin", ticker: "BLX", type: "crypto", price: 2.5, supply: 21_000_000, file: "blx", description: "The exchange's flagship coin: a scarce, fixed-supply asset for Bloxburg Politics." },
+	{ name: "Politicoin", ticker: "POLI", type: "crypto", price: 0.85, supply: 100_000_000, file: "poli", description: "A community coin for campaigns, councils and everyone who plays Bloxburg Politics." },
+	{ name: "Bloxburg Dollar", ticker: "BDOL", type: "crypto", price: 1, supply: 1_000_000_000, peg: 1, file: "bdol", description: "A stable-ish coin that tries to hold $1. It barely moves, and drifts back to its peg." },
+	{ name: "Dogeburg", ticker: "DBURG", type: "memecoin", price: 0.0004, supply: 69_000_000_000, file: "dburg", description: "Very town. Much vote. A memecoin that pumps, dumps and wags. High risk." },
+	{ name: "Pizzacoin", ticker: "PZZA", type: "memecoin", price: 0.00005, supply: 420_000_000_000, file: "pzza", description: "Every slice counts. A memecoin for the pizza place regulars. High risk." },
+];
+// once: the starter coins are added only if their tickers are free, and never again after staff change or remove them
+export async function seedStarterCoins() {
+	const [done] = await sql`select 1 as n from schema_steps where name = 'crypto_starter_coins'`;
+	if (done) return;
+	let added = 0;
+	for (const k of STARTER_COINS) {
+		const [clash] = await sql`select 1 as n from market_companies where ticker = ${k.ticker} or regexp_replace(lower(name), '[^a-z0-9]', '', 'g') = ${nameKey(k.name)}`;
+		if (clash) continue;
+		let logo: { bytes: Buffer; type: string } | undefined;
+		try {
+			const im = await processImage(readFileSync(join(import.meta.dir, "..", "public", "crypto", `${k.file}.png`)), "logo");
+			logo = { bytes: im.bytes, type: im.type };
+		} catch (e) {
+			console.error("crypto seed logo", k.ticker, e);
+		}
+		const price = clampFor(k.price, profileOf(k.type, k.peg));
+		await sql.begin(async (tx) => {
+			const [c] = await tx`insert into market_companies (name, ticker, price, prev_close, shares, description, logo, logo_type, asset_type, peg, verified, community)
+				values (${k.name}, ${k.ticker}, ${price}, ${price}, ${k.supply}, ${k.description}, ${logo?.bytes ?? null}, ${logo?.type ?? null}, ${k.type}, ${k.peg ?? null}, true, false)
+				on conflict (ticker) do nothing returning id::text`;
+			if (c) await listedWithHistory(tx as any, c.id, price, k.name, k.ticker, k.type, k.peg);
+			if (c) added++;
+		});
+	}
+	await sql`insert into schema_steps (name) values ('crypto_starter_coins') on conflict do nothing`;
+	if (added) {
+		changed++;
+		await log(`STARTER COINS ADDED ${added}`);
+	}
+}
+
 // ---------- staff ----------
 
 // staff can tie any company to an account by @handle, so it shows that account as its founder (name and checkmark);
@@ -482,15 +651,16 @@ async function logoOf(v: unknown): Promise<{ bytes: Buffer; type: string } | und
 		throw e;
 	}
 }
-const tickerOf = (v: unknown) => String(v ?? "").trim().toUpperCase().slice(0, 6);
+const tickerOf = (v: unknown) => String(v ?? "").trim().toUpperCase().slice(0, 8);
 const idOf = (v: unknown) => String(v ?? "").replace(/\D/g, "").slice(0, 19) || "0";
 async function company(id: unknown) {
-	const [c] = await sql`select id::text, ticker, name, price::float8 from market_companies where id = ${idOf(id)}`;
+	const [c] = await sql`select id::text, ticker, name, price::float8, asset_type, peg from market_companies where id = ${idOf(id)}`;
 	if (!c) throw new Refusal("No company");
-	return c as { id: string; ticker: string; name: string; price: number };
+	return c as { id: string; ticker: string; name: string; price: number; asset_type: AssetType; peg: number | null };
 }
 async function listed() {
-	return (await sql`select id::text, ticker, price::float8 from market_companies where not suspended`) as { id: string; ticker: string; price: number }[];
+	// market-wide staff controls move the stock market; coins are moved one at a time
+	return (await sql`select id::text, ticker, price::float8 from market_companies where not suspended and asset_type = 'stock'`) as { id: string; ticker: string; price: number }[];
 }
 
 const ADMIN: Record<string, (b: any, v: Viewer) => Promise<unknown>> = {
@@ -521,6 +691,55 @@ const ADMIN: Record<string, (b: any, v: Viewer) => Promise<unknown>> = {
 		if (tk !== c.ticker) await sql`update market_headlines set ticker = ${tk} where ticker = ${c.ticker}`;
 		await log("EDITED " + tk, v);
 	},
+	// Crypto: staff list a coin of any kind, delist one, and set the launch rules
+	async listCoin(b, v) {
+		const name = String(b.name ?? "").replace(/\s+/g, " ").trim().slice(0, 40), tk = tickerOf(b.ticker);
+		const type = b.type === "crypto" ? "crypto" : "memecoin";
+		const supply = Math.floor(Number(b.supply)), price = Number(b.price);
+		if ([...name].length < 2) throw new Refusal("Give the coin a name");
+		if (!/^[A-Z][A-Z0-9]{1,7}$/.test(tk)) throw new Refusal("Tickers are 2 to 8 letters or numbers, starting with a letter");
+		if (!(supply >= 1000 && supply <= SUPPLY_MAX * 1000)) throw new Refusal("Enter a supply");
+		if (!(price >= COIN_FLOOR) || price > 1e9) throw new Refusal(`Enter a starting price of at least ${fmtP(COIN_FLOOR)}`);
+		const stable = !!b.stable && type === "crypto";
+		const logo = await logoOf(b.logo);
+		const owner = (await ownerOf(b.owner)) ?? null;
+		const description = cleanText(b.description, 200) || null;
+		const p = clampFor(price, profileOf(type, stable ? price : null));
+		await sql.begin(async (tx) => {
+			if (await nameTaken(tx as any, name)) throw new Refusal("A coin or company with that name is already listed");
+			const [c] = await tx`insert into market_companies (name, ticker, price, prev_close, shares, owner_id, description, logo, logo_type, asset_type, peg, verified, community)
+				values (${name}, ${tk}, ${p}, ${p}, ${supply}, ${owner}, ${description}, ${logo?.bytes ?? null}, ${logo?.type ?? null}, ${type}, ${stable ? p : null}, ${b.verified !== false && b.verified !== 0}, false)
+				on conflict (ticker) do nothing returning id::text`;
+			if (!c) throw new Refusal("Ticker already listed");
+			await listedWithHistory(tx as any, c.id, p, name, tk, type, stable ? p : null);
+		});
+		await log("LISTED COIN " + tk, v);
+	},
+	// a delisted coin leaves the lists and stops trading; its page and the holdings stay on record
+	async delistCoin(b, v) {
+		const c = await company(b.id);
+		if (c.asset_type === "stock") throw new Refusal("That's a stock. Use Suspend or Delete.");
+		const [r] = await sql`update market_companies set delisted = not delisted where id = ${c.id} returning delisted`;
+		await log((r.delisted ? "DELISTED " : "RELISTED ") + c.ticker, v);
+	},
+	async cryptoSettings(b, v) {
+		const num = (x: unknown, label: string) => {
+			const n = Number(x);
+			if (!Number.isFinite(n) || n < 0) throw new Refusal(`${label} must be a number, 0 or more`);
+			return n;
+		};
+		const fee = num(b.fee, "The launch fee"), pctv = num(b.creatorPct, "The creator allocation"), perDay = Math.floor(num(b.perDay, "Launches per day")), cap = num(b.startCap, "The starting market cap");
+		if (fee * 100 > LIMITS.feeCentsMax) throw new Refusal("That launch fee is too high");
+		if (pctv > LIMITS.creatorPctMax) throw new Refusal(`The creator allocation is at most ${LIMITS.creatorPctMax}%`);
+		if (perDay > LIMITS.perDayMax) throw new Refusal(`Launches per day is at most ${LIMITS.perDayMax}`);
+		if (cap < LIMITS.startCapMin || cap > LIMITS.startCapMax) throw new Refusal(`The starting market cap is between ${fmt(LIMITS.startCapMin)} and ${fmt(LIMITS.startCapMax)}`);
+		await setState(SETTING_KEYS.launchOn, b.launchOn === false || b.launchOn === 0 || b.launchOn === "0" ? 0 : 1);
+		await setState(SETTING_KEYS.feeCents, Math.round(fee * 100));
+		await setState(SETTING_KEYS.creatorPct, pctv);
+		await setState(SETTING_KEYS.perDay, perDay);
+		await setState(SETTING_KEYS.startCap, cap);
+		await log(`CRYPTO SETTINGS fee ${fmt(fee)} · creator ${pctv}% · ${perDay}/day · start cap ${fmt(cap)} · launches ${b.launchOn === false || b.launchOn === 0 || b.launchOn === "0" ? "off" : "on"}`, v);
+	},
 	async clearLogo(b, v) {
 		const c = await company(b.id);
 		await sql`update market_companies set logo = null, logo_type = null, logo_v = logo_v + 1 where id = ${c.id}`;
@@ -546,17 +765,18 @@ const ADMIN: Record<string, (b: any, v: Viewer) => Promise<unknown>> = {
 	async companyPct(b, v) {
 		const c = await company(b.id), p = Number(b.pct), d = Number(b.dir) < 0 ? -1 : 1;
 		if (!(p > 0) || !isFinite(p)) throw new Refusal("Enter a percentage");
-		await reprice(c.id, c.ticker, c.price * (1 + (d * p) / 100), "company " + (d > 0 ? "boost" : "crash"), v);
+		await reprice(c.id, c.ticker, c.price * (1 + (d * p) / 100), "company " + (d > 0 ? "boost" : "crash"), v, c.asset_type, c.peg);
 	},
 	async setPrice(b, v) {
 		const c = await company(b.id), p = Number(b.price);
-		if (!(p >= PRICE_FLOOR) || p > 1e12) throw new Refusal("Enter a price of at least $100");
-		await reprice(c.id, c.ticker, p, "set price", v);
+		const floor = profileOf(c.asset_type, c.peg).floor;
+		if (!(p >= floor) || p > 1e12) throw new Refusal(c.asset_type === "stock" ? "Enter a price of at least $100" : `Enter a price of at least ${fmtP(COIN_FLOOR)}`);
+		await reprice(c.id, c.ticker, p, "set price", v, c.asset_type, c.peg);
 	},
 	async adjust(b, v) {
 		const c = await company(b.id), a = Number(b.amount);
 		if (!a || !isFinite(a)) throw new Refusal("Enter an amount");
-		await reprice(c.id, c.ticker, c.price + a, "adjust", v);
+		await reprice(c.id, c.ticker, c.price + a, "adjust", v, c.asset_type, c.peg);
 	},
 	// Events
 	async eventMarket(b, v) {
@@ -580,10 +800,10 @@ const ADMIN: Record<string, (b: any, v: Viewer) => Promise<unknown>> = {
 		const k = 1 - r / 100;
 		let g = 0;
 		await sql.begin(async (tx) => {
-			const [s] = await tx`select coalesce(sum(c.price::float8 * h.qty * ${r} / 100), 0)::float8 as g from market_holdings h join market_companies c on c.id = h.company_id`;
+			const [s] = await tx`select coalesce(sum(c.price::float8 * h.qty * ${r} / 100), 0)::float8 as g from market_holdings h join market_companies c on c.id = h.company_id where c.asset_type = 'stock'`;
 			g = s.g;
-			await tx`update market_holdings set qty = qty * ${k}, cost = cost * ${k}`;
-			await tx`delete from market_holdings where qty < 0.0001`;
+			await tx`update market_holdings h set qty = qty * ${k}, cost = cost * ${k} from market_companies c where c.id = h.company_id and c.asset_type = 'stock'`;
+			await tx`delete from market_holdings where qty < 0.0001 and company_id in (select id from market_companies where asset_type = 'stock')`;
 			await tx`insert into market_state (key, value) values ('gap', ${g}) on conflict (key) do update set value = market_state.value + excluded.value`;
 		});
 		await event("Tax Season", `${r}% of holdings taxed · ${fmt(g)} to market gap`, v);
@@ -592,9 +812,9 @@ const ADMIN: Record<string, (b: any, v: Viewer) => Promise<unknown>> = {
 		await sql.begin(async (tx) => {
 			// the half each investor pulls out is paid into their money
 			await tx`insert into money_wallets (user_id, balance_cents) select distinct user_id, 0 from market_holdings on conflict (user_id) do nothing`;
-			await tx`update money_wallets w set balance_cents = w.balance_cents + s.v from (select h.user_id, round(sum(c.price::float8 * h.qty * 0.5) * 100)::bigint v from market_holdings h join market_companies c on c.id = h.company_id group by h.user_id) s where s.user_id = w.user_id`;
-			await tx`update market_holdings set qty = qty * 0.5, cost = cost * 0.5`;
-			await tx`delete from market_holdings where qty < 0.0001`;
+			await tx`update money_wallets w set balance_cents = w.balance_cents + s.v from (select h.user_id, round(sum(c.price::float8 * h.qty * 0.5) * 100)::bigint v from market_holdings h join market_companies c on c.id = h.company_id where c.asset_type = 'stock' group by h.user_id) s where s.user_id = w.user_id`;
+			await tx`update market_holdings h set qty = qty * 0.5, cost = cost * 0.5 from market_companies c where c.id = h.company_id and c.asset_type = 'stock'`;
+			await tx`delete from market_holdings where qty < 0.0001 and company_id in (select id from market_companies where asset_type = 'stock')`;
 		});
 		await event("Political Scandal", "Half of all holdings cashed out to Money", v);
 	},
@@ -701,12 +921,16 @@ function companyBy(s: Shared, ticker: string | null) {
 	return ticker ? s.companies.find((c) => c.ticker === ticker.toUpperCase()) : undefined;
 }
 function describeMarket(s: Shared) {
-	const all = s.companies, L = all.filter((c) => !c.suspended);
+	const all = s.companies.filter((c) => c.type === "stock"), L = all.filter((c) => !c.suspended);
 	if (!all.length) return "No companies are listed yet.";
 	const mc = all.reduce((t, c) => t + c.price * c.shares, 0), base = all.reduce((t, c) => t + c.prevClose * c.shares, 0);
 	return `Total market cap ${big(mc)} (${sg(pct(mc, base))}) · ${all.length} listed compan${all.length === 1 ? "y" : "ies"}, ${L.length} active.`;
 }
 function describeCompany(c: Company) {
+	if (c.type !== "stock") {
+		const kind = c.type === "memecoin" ? (c.community ? "Community memecoin, high risk" : "Memecoin") : c.stable ? "Stable-ish coin" : "Crypto";
+		return `${c.name} (${c.ticker}) ${fmtP(c.price)} ${sg(pct(c.price, c.prevClose))} · ${kind} · market cap ${big(c.price * c.shares)} · supply ${c.shares.toLocaleString("en-US")}${c.owner ? ` · launched by @${c.owner.handle}` : ""}${c.delisted ? " · DELISTED" : c.suspended ? " · FROZEN" : ""}${c.verified ? "" : " · unverified"}`;
+	}
 	return `${c.name} (${c.ticker}) ${fmtP(c.price)} ${sg(pct(c.price, c.prevClose))} · market cap ${big(c.price * c.shares)} · volume ${c.volume.toLocaleString("en-US")}${c.sector ? ` · ${c.sector}` : ""}${c.owner ? ` · founded by @${c.owner.handle}` : ""}${c.suspended ? " · SUSPENDED" : ""}`;
 }
 
@@ -723,7 +947,7 @@ async function page(req: Request, viewer: Viewer | undefined, opts: { standalone
 	const desc = co ? describeCompany(co) : home ? HOME_DESC : describeMarket(st);
 	const v = Math.floor(Date.now() / 60000).toString(36);
 	const origin = standalone ? (isBseHost(req) ? requestOrigin(req) : bseOrigin()) : PUBLIC_ORIGIN;
-	const VIEW_PATH: Record<string, string> = { dash: "/overview", list: "/markets", acct: "/portfolio", admin: "/admin", new: "/new" };
+	const VIEW_PATH: Record<string, string> = { dash: "/overview", list: "/markets", crypto: "/crypto", launch: "/crypto/new", acct: "/portfolio", admin: "/admin", new: "/new" };
 	const path = standalone ? (co ? `/c/${co.ticker}` : (opts.view && VIEW_PATH[opts.view]) || "/") : `${MARKETS_PATH}${co ? `?c=${encodeURIComponent(co.ticker)}` : ""}`;
 	const image = `${origin}${MARKETS_PATH}/og.png?${co ? `c=${encodeURIComponent(co.ticker)}&` : ""}v=${v}`;
 	const canonical = `${origin}${path}`;
@@ -813,7 +1037,7 @@ function checkArt(verifiedType: string | null | undefined): Promise<string | nul
 const capWidth = (t: string, size: number) => [...t].reduce((w, ch) => w + (/[IJ]/.test(ch) ? 0.4 : /[MW]/.test(ch) ? 1.02 : 0.78), 0) * size;
 function ogSvg(s: Shared, c: Company | undefined, pic: string | null = null, check: string | null = null, origin: string = PUBLIC_ORIGIN): string {
 	const FONT = "DejaVu Sans, Helvetica, Arial, sans-serif";
-	const all = s.companies;
+	const all = s.companies.filter((x) => x.type === "stock");
 	const mc = all.reduce((t, x) => t + x.price * x.shares, 0), base = all.reduce((t, x) => t + x.prevClose * x.shares, 0);
 	const values = c ? c.hist.map((h) => h[1]) : s.index.map((x) => x[1]);
 	const change = c ? pct(c.price, c.prevClose) : pct(mc, base);
@@ -838,7 +1062,7 @@ function ogSvg(s: Shared, c: Company | undefined, pic: string | null = null, che
 		if (check) face += `<image x="${bx}" y="99" width="36" height="36" href="${check}"/>`;
 		else if (b) face += `<g transform="translate(${(tx + capWidth(c.ticker, 34) + 8).toFixed(0)} 101) scale(1.55)">${b}</g>`;
 	}
-	const sub = c ? esc(c.name) + (c.sector ? ` · ${esc(c.sector)}` : "") + (c.owner ? ` · @${esc(c.owner.handle)}` : "") + (c.suspended ? " · SUSPENDED" : "") : all.length ? `${all.length} listed compan${all.length === 1 ? "y" : "ies"}` : "No companies listed yet";
+	const sub = c ? esc(c.name) + (c.type === "memecoin" ? (c.community ? " · Community memecoin, high risk" : " · Memecoin") : c.type === "crypto" ? " · Crypto" : "") + (c.sector ? ` · ${esc(c.sector)}` : "") + (c.owner ? ` · @${esc(c.owner.handle)}` : "") + (c.suspended ? " · SUSPENDED" : "") : all.length ? `${all.length} listed compan${all.length === 1 ? "y" : "ies"}` : "No companies listed yet";
 	const value = c ? fmtP(c.price) : big(mc);
 	const pill = all.length ? `<text x="56" y="${c ? 275 : 263}" font-size="24" font-weight="700" fill="${up ? "#118a4e" : "#c62828"}">${up ? "▲" : "▼"} ${Math.abs(change).toFixed(2)}%</text>` : "";
 	return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" font-family="${FONT}">
@@ -942,7 +1166,7 @@ function exportSvg(c: Company, range: number, label: string, pic: string | null,
 	const tag = `<rect x="48" y="${cy - 52}" width="64" height="30" rx="0" fill="#000"/><text x="80" y="${cy - 31}" font-size="16" font-weight="700" fill="#ffffff" text-anchor="middle">${label}</text>`
 		+ `<text x="124" y="${cy - 31}" font-size="16" fill="#5b5b5b">Price history</text>`;
 	// the key numbers
-	const stats: [string, string][] = [["Market cap", big(c.price * c.shares)], ["Volume", Math.round(c.volume).toLocaleString("en-US")], [`Range (${label})`, `${fmtP(lo)} – ${fmtP(hi)}`], ["Shares", Math.round(c.shares).toLocaleString("en-US")]];
+	const stats: [string, string][] = [["Market cap", big(c.price * c.shares)], ["Volume", Math.round(c.volume).toLocaleString("en-US")], [`Range (${label})`, `${fmtP(lo)} – ${fmtP(hi)}`], [c.type === "stock" ? "Shares" : "Supply", Math.round(c.shares).toLocaleString("en-US")]];
 	const sy = cy + ch + 22, colW = (W - 96) / 4;
 	const row = `<rect x="48" y="${sy}" width="${W - 96}" height="76" rx="0" fill="#fff" stroke="#000"/>`
 		+ stats.map(([k, v], i) => `<text x="${72 + i * colW}" y="${sy + 30}" font-size="16" fill="#5b5b5b">${esc(k)}</text><text x="${72 + i * colW}" y="${sy + 58}" font-size="22" font-weight="700" fill="#000000">${esc(fitText(v, 22, colW - 30))}</text>`).join("");
@@ -986,7 +1210,7 @@ async function exportImage(ticker: string | null, r: string | null, origin: stri
 // ---------- a link to the market in a post: its card (posts.ts) ----------
 
 function bseTickerPath(pathname: string): string | null {
-	const m = /^\/c\/([A-Za-z]{2,5})(?:\/edit)?\/?$/.exec(pathname);
+	const m = /^\/c\/([A-Za-z][A-Za-z0-9]{1,7})(?:\/edit)?\/?$/.exec(pathname);
 	return m ? m[1].toUpperCase() : null;
 }
 function isBsePublicHost(host: string): boolean {
@@ -1257,7 +1481,7 @@ button.danger:hover{background:#fdecec}
 .toc{display:flex;flex-wrap:wrap;gap:6px 18px;margin:14px 0 4px;padding:10px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
 .doc ol{padding-left:22px}.doc li{margin:4px 0}
 @media(max-width:700px){.kv{grid-template-columns:1fr}.btns{flex-direction:column}}`;
-const AUTH_NAV = `<nav class="hnav" aria-label="Primary"><a href="/markets">Listings</a><a href="/portfolio">Trading</a><a href="/overview">Market Data</a><a href="/developers">Developers</a></nav>`;
+const AUTH_NAV = `<nav class="hnav" aria-label="Primary"><a href="/markets">Listings</a><a href="/crypto">Crypto</a><a href="/portfolio">Trading</a><a href="/overview">Market Data</a><a href="/developers">Developers</a></nav>`;
 async function accountMe(viewer: Viewer): Promise<{ name: string; avatar: string; sq: boolean }> {
 	const [u] = await sql`select coalesce(nullif(u.bse_name, ''), u.name) as name,
 		u.bse_avatar_url as avatar_url,
@@ -1967,6 +2191,8 @@ function mapBsePage(pathname: string, q: URLSearchParams): { view?: string; tick
 	if (pathname === "/" || pathname === "") return q.get("c") ? { ticker: q.get("c") } : { view: "home" };
 	if (pathname === "/overview") return { view: "dash" };
 	if (pathname === "/markets" || pathname === "/list") return { view: "list" };
+	if (pathname === "/crypto" || pathname === "/crypto/" || pathname === "/memecoins") return { view: "crypto" };
+	if (pathname === "/crypto/new" || pathname === "/launch") return { view: "launch" };
 	if (pathname === "/portfolio") return { view: "acct" };
 	if (pathname === "/admin") return { view: "admin" };
 	if (pathname === "/new" || pathname === "/list-company") return { view: "new" };
@@ -2102,6 +2328,11 @@ export async function marketsRoute(req: Request, p: string, viewer: Viewer | und
 			if (!moneyOn()) throw new Refusal("Money is off");
 			await acceptDisclaimer(viewer.id);
 			return json(await state(viewer));
+		}
+		if (what === "launch") {
+			const ticker = await launchCoin(viewer, body);
+			changed++;
+			return json({ ...(await state(viewer)), launched: ticker });
 		}
 		if (what === "register") {
 			await register(viewer, body);

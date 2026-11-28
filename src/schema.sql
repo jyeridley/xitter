@@ -2206,3 +2206,34 @@ create table if not exists market_press_posts (
 	constraint market_press_posts_author_len check (char_length(author_name) between 1 and 80)
 );
 create index if not exists market_press_posts_pub on market_press_posts (published, published_at desc);
+
+-- BSE crypto: coins and memecoins are rows of market_companies with an
+-- asset_type, so they share the balance, order, holder, trade and chart code.
+-- owner_id is the coin's creator. Prices keep ten decimals so a coin worth a
+-- few millionths of a dollar still moves in small steps (a no-op after once).
+alter table market_companies add column if not exists asset_type text not null default 'stock';
+alter table market_companies add column if not exists peg double precision;
+alter table market_companies add column if not exists delisted boolean not null default false;
+alter table market_companies add column if not exists community boolean not null default false;
+do $$ begin
+	if not exists (select 1 from pg_constraint where conname = 'market_companies_asset_type') then
+		alter table market_companies add constraint market_companies_asset_type check (asset_type in ('stock', 'crypto', 'memecoin'));
+	end if;
+end $$;
+create index if not exists market_companies_asset on market_companies (asset_type);
+do $$ begin
+	if (select numeric_scale from information_schema.columns where table_name = 'market_companies' and column_name = 'price') < 10 then
+		alter table market_companies alter column price type numeric(26,10), alter column prev_close type numeric(26,10);
+		alter table market_history alter column price type numeric(26,10);
+		alter table market_txns alter column price type numeric(26,10);
+	end if;
+end $$;
+-- every launch of a community coin, kept after the coin is gone, for the daily limit
+create table if not exists market_coin_launches (
+	id bigserial primary key,
+	user_id bigint not null references users (id) on delete cascade,
+	ticker text not null,
+	fee_cents bigint not null default 0,
+	created_at timestamptz not null default now()
+);
+create index if not exists market_coin_launches_user on market_coin_launches (user_id, created_at desc);

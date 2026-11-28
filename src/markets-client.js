@@ -272,6 +272,7 @@ th{color:var(--mut);font-weight:650;font-size:11.5px;text-transform:uppercase;le
 .cohead{padding:20px 20px 0;align-items:flex-start}
 /* ticket / forms / misc */
 .unv{display:flex;gap:10px;align-items:flex-start;padding:14px 16px;border-radius:0;background:#fff8e8;border:0;border-top:4px solid #c47d00;color:var(--txt);font-size:13px;line-height:1.45}
+.unv.hot{background:#fff1f0;border-top-color:#d6281c}.unv.hot svg{color:#d6281c}
 .unv svg{flex:0 0 auto;color:#f59e0b;margin-top:1px}.unv b{display:block;font-size:14px;margin-bottom:2px}.unv span{color:var(--mut)}
 .cknote{display:flex;gap:8px;align-items:flex-start;color:var(--mut);font-size:12.5px;padding:8px 4px;line-height:1.45}.cknote svg{flex:0 0 auto;opacity:.8;margin-top:2px}
 .banner{display:flex;gap:12px;align-items:center;padding:16px 18px;border-radius:0;background:#000;color:#fff;font-size:14px;margin-bottom:16px;border:0}
@@ -451,7 +452,7 @@ var framed=window.top!==window && SITE!=='bse';
 var $=function(s){return document.querySelector(s)};
 var esc=function(s){return String(s==null?'':s).replace(/[&<>"']/g,function(m){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]})};
 var fmt=function(n){return '$'+Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})};
-var fp=function(n){n=Number(n);return n<1?'$'+n.toFixed(4):fmt(n)};
+var fp=function(n){n=Number(n);return n<1?'$'+n.toFixed(n>=0.01?4:n>=0.0001?6:8):fmt(n)};
 var big=function(n){return n>=1e12?'$'+(n/1e12).toFixed(2)+'T':n>=1e9?'$'+(n/1e9).toFixed(2)+'B':n>=1e6?'$'+(n/1e6).toFixed(2)+'M':fmt(n)};
 var pct=function(a,b){return b?(a-b)/b*100:0};
 var sg=function(x){return (x>=0?'+':'')+x.toFixed(2)+'%'};
@@ -461,16 +462,23 @@ var coin='<span class=coin title="Money"><svg viewBox="0 0 24 24" aria-hidden="t
 var eq=function(n){return coin+fmt(n)};
 var C=function(id){return db.companies.find(function(x){return x.id===id})};
 var CT=function(t){return db.companies.find(function(x){return x.ticker===String(t||'').toUpperCase()})};
+var isCoin=function(c){return !!c&&c.type!=='stock'};
+var STK=function(){return db.companies.filter(function(c){return c.type==='stock'})};
+var COINS=function(){return db.companies.filter(function(c){return c.type!=='stock'&&!c.delisted})};
+var unit=function(c){return isCoin(c)?'coins':'shares'};
+var kindOf=function(c){return c.type==='memecoin'?(c.community?'Community memecoin':'Memecoin'):c.type==='crypto'?(c.stable?'Stable-ish coin':'Crypto'):''};
 var Q=new URLSearchParams(location.search);
-var PAGES=['list','acct','admin','new','edit'];
+var PAGES=['list','crypto','launch','acct','admin','new','edit'];
 function bootRoute(){
  if(SITE==='bse'){
   var path=location.pathname.replace(/\/+$/,'')||'/';
   if(path==='/markets'||path==='/list')return {page:'list'};
+  if(path==='/crypto'||path==='/memecoins')return {page:'crypto',ctype:path==='/memecoins'?'memecoin':(Q.get('type')==='memecoin'||Q.get('type')==='crypto'?Q.get('type'):'')};
+  if(path==='/crypto/new'||path==='/launch')return {page:'launch'};
   if(path==='/portfolio')return {page:'acct'};
   if(path==='/admin')return {page:'admin'};
   if(path==='/new'||path==='/list-company')return {page:'new'};
-  var m=path.match(/^\/c\/([A-Za-z]{2,5})(?:\/(edit))?$/i);
+  var m=path.match(/^\/c\/([A-Za-z][A-Za-z0-9]{1,7})(?:\/(edit))?$/i);
   if(m)return {page:m[2]?'edit':'co',ticker:m[1]};
   if(path==='/overview')return {page:'dash'};
   return {page:Q.get('c')?'co':'home',ticker:Q.get('c')};
@@ -478,7 +486,7 @@ function bootRoute(){
  return {page:Q.get('c')&&Q.get('p')!=='edit'?'co':(PAGES.indexOf(Q.get('p'))>=0?Q.get('p'):'dash'),ticker:Q.get('c')};
 }
 var R=bootRoute();
-var S={page:R.page,cid:null,range:90,ir:150,side:'buy',q:'',find:'',sort:'mcap',dir:-1,sector:'',qtop:'',coFilter:'',accFilter:''};
+var S={page:R.page,ctype:R.ctype||'',cid:null,range:90,ir:150,side:'buy',q:'',find:'',sort:'mcap',dir:-1,sector:'',qtop:'',coFilter:'',accFilter:''};
 if(R.ticker){var c0=CT(R.ticker);S.cid=c0?c0.id:null}
 var AD=null,EDIT=null,BUSY=false;
 
@@ -498,6 +506,8 @@ function pathOf(p,x){
   if(p==='home')return '/';
   if(p==='dash')return '/overview';
   if(p==='list')return '/markets';
+  if(p==='crypto')return '/crypto';
+  if(p==='launch')return '/crypto/new';
   if(p==='acct')return '/portfolio';
   if(p==='admin')return '/admin';
   if(p==='new')return '/new';
@@ -532,7 +542,7 @@ function badge(t){if(!t)return '';var art=db.checks&&db.checks[t==='business'?'g
 var ARROW_UP='<svg viewBox="0 0 10 10"><path d="M5 1l4 6H1z"/></svg>',ARROW_DN='<svg viewBox="0 0 10 10"><path d="M5 9L1 3h8z"/></svg>';
 var pill=function(x){return '<span class="pill '+(x>=0?'up':'dn')+'">'+(x>=0?ARROW_UP:ARROW_DN)+Math.abs(x).toFixed(2)+'%</span>'};
 // a company wears its own logo, else its ticker. The founder's picture is never used as the stock's picture
-var logo=function(c,cls){return c.img?'<img class="logo-img '+(cls||'')+'" src="'+esc(c.img)+'" alt="" data-tk="'+esc(c.ticker.slice(0,4))+'">':'<span class="logo-img '+(cls||'')+'">'+esc(c.ticker.slice(0,4))+'</span>'};
+var logo=function(c,cls){cls=(cls||'')+(c.type&&c.type!=='stock'?' round':'');return c.img?'<img class="logo-img '+cls+'" src="'+esc(c.img)+'" alt="" data-tk="'+esc(c.ticker.slice(0,4))+'">':'<span class="logo-img '+cls+'">'+esc(c.ticker.slice(0,4))+'</span>'};
 // its name with the founder's checkmark
 function nm(c,cls){return '<div class="nm '+(cls||'')+'"><span>'+esc(c.name)+'</span>'+badge(c.verified?'business':'')+'</div>'}
 function who(a){return '@'+esc(a.handle)}
@@ -543,7 +553,7 @@ function person(o,right){
 function ago(t){var s=Math.max(0,(Date.now()-t)/1000);return s<60?'just now':s<3600?Math.floor(s/60)+'m ago':s<86400?Math.floor(s/3600)+'h ago':Math.floor(s/86400)+'d ago'}
 function holdersPanel(c){
  var rows=(c.holders||[]).map(function(h){var pc=c.shares?h.qty/c.shares*100:0;return person(h,'<div class=r><b class=num>'+qn(h.qty)+'</b><div class="t2 num">'+(pc>=0.01?pc.toFixed(2):'<0.01')+'%</div></div>')}).join('');
- return '<div class="panel holders" style="margin:0" id=holders><div class=hd><h3>Shareholders</h3><span class=lbl>'+(c.holderCount||0)+' investor'+(c.holderCount===1?'':'s')+'</span></div><div class=list>'+(rows||'<div class=lbl style="padding:0 16px 16px">Nobody holds '+esc(c.ticker)+' yet.</div>')+'</div>'+(c.holderCount>(c.holders||[]).length?'<div class=lbl style="padding:10px 16px">Showing the top '+c.holders.length+'.</div>':'')+'</div>';
+ return '<div class="panel holders" style="margin:0" id=holders><div class=hd><h3>'+(isCoin(c)?'Holders':'Shareholders')+'</h3><span class=lbl>'+(c.holderCount||0)+' '+(isCoin(c)?'holder':'investor')+(c.holderCount===1?'':'s')+'</span></div><div class=list>'+(rows||'<div class=lbl style="padding:0 16px 16px">Nobody holds '+esc(c.ticker)+' yet.</div>')+'</div>'+(c.holderCount>(c.holders||[]).length?'<div class=lbl style="padding:10px 16px">Showing the top '+c.holders.length+'.</div>':'')+'</div>';
 }
 function tradesPanel(c){
  var rows=(c.trades||[]).map(function(t){var buy=t.side==='buy';var app=t.app?'<div class="t2" style="display:flex;align-items:center;gap:6px;justify-content:flex-end">'+(t.app.logo?'<img src="'+esc(t.app.logo)+'" alt="" style="width:16px;height:16px;object-fit:cover">':'')+'via '+esc(t.app.name)+'</div>':'';return person(t,'<div class=r><b class="'+(buy?'up':'dn')+'">'+(buy?'Bought':t.side==='sell'?'Sold':esc(t.side))+' '+qn(t.qty)+'</b><div class="t2 num">at '+fp(t.price)+' · '+ago(t.t)+'</div>'+app+'</div>')}).join('');
@@ -556,13 +566,14 @@ function headlines(){
  if(!db.headlines.length)return '';
  return '<div class=news><span class="tag live">MARKET HEADLINES</span><div class=track>'+db.headlines.map(function(h){return (h.brk?'<span class="tag brk">BREAKING</span>':'')+'<span class=lbl>'+esc(h.cat)+'</span><span>'+(h.ticker?'<b>'+esc(h.ticker)+'</b> ':'')+esc(h.text)+'</span>'}).join('<span class=dot>·</span>')+'</div></div>'}
 var CH={};
-function path(v,W,H,pad){var mn=Math.min.apply(null,v),mx=Math.max.apply(null,v),r=(mx-mn)||1;return v.map(function(y,i){return (i/(v.length-1)*W).toFixed(1)+','+(H-pad-(y-mn)/r*(H-2*pad)).toFixed(1)}).join(' ')}
-function chart(h,key,H,colOverride){
+function scale(v,rel){var mn=Math.min.apply(null,v),mx=Math.max.apply(null,v),r=mx-mn,m=rel?(mx+mn)/2*rel:0;if(m>r){mn-=(m-r)/2;r=m}return {mn:mn,r:r||1}}
+function path(v,W,H,pad,rel){var sc=scale(v,rel),mn=sc.mn,r=sc.r;return v.map(function(y,i){return (i/(v.length-1)*W).toFixed(1)+','+(H-pad-(y-mn)/r*(H-2*pad)).toFixed(1)}).join(' ')}
+function chart(h,key,H,colOverride,rel){
  H=H||220;
  if(h.length<2)return '<div class=lbl style="padding:40px 16px;text-align:center">Collecting live prices…</div>';
- var v=h.map(function(x){return x[1]}),up=v[v.length-1]>=v[0],col=colOverride||(up?'var(--up)':'var(--dn)'),W=640,pad=12,line=path(v,W,H,pad),id='g'+key;
+ var v=h.map(function(x){return x[1]}),up=v[v.length-1]>=v[0],col=colOverride||(up?'var(--up)':'var(--dn)'),W=640,pad=12,line=path(v,W,H,pad,rel),id='g'+key;
  CH[key]=h;
- var mn=Math.min.apply(null,v),mx=Math.max.apply(null,v),r=(mx-mn)||1;
+ var sc=scale(v,rel),mn=sc.mn,r=sc.r;
  var ly=(H-pad-(v[v.length-1]-mn)/r*(H-2*pad)).toFixed(1),grid='';
  for(var i=1;i<=3;i++) grid+='<line class=cgrid x1="0" y1="'+(H*i/4).toFixed(1)+'" x2="'+W+'" y2="'+(H*i/4).toFixed(1)+'"/>';
  return '<div class=chart data-hov="'+key+'"><svg viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="none" style="height:'+H+'px"><defs><linearGradient id="'+id+'" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="'+col+'" stop-opacity=".32"/><stop offset="1" stop-color="'+col+'" stop-opacity="0"/></linearGradient></defs>'+grid+'<polygon points="0,'+H+' '+line+' '+W+','+H+'" fill="url(#'+id+')"/><polyline fill="none" stroke="'+col+'" stroke-width="2.25" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke" points="'+line+'"/><circle cx="'+W+'" cy="'+ly+'" r="3.5" fill="'+col+'"/></svg><div class=xh></div><div class=tip></div></div>'}
@@ -570,17 +581,25 @@ function hov(e,el){var d=CH[el.getAttribute('data-hov')];if(!d||!d.length)return
 function unhov(el){el.querySelector('.xh').style.display='none';el.querySelector('.tip').style.display='none'}
 ['mousemove','touchmove'].forEach(function(ev){document.addEventListener(ev,function(e){var el=e.target.closest&&e.target.closest('[data-hov]');document.querySelectorAll('[data-hov]').forEach(function(x){if(x!==el)unhov(x)});if(el)hov(e,el)},{passive:true})});
 document.addEventListener('mouseleave',function(){document.querySelectorAll('[data-hov]').forEach(unhov)});
-function spark(c){var h=c.hist.slice(-30);if(h.length<2)return '<span class=spark></span>';var v=h.map(function(x){return x[1]}),col=v[v.length-1]>=v[0]?'var(--up)':'var(--dn)';return '<svg class=spark viewBox="0 0 72 28" preserveAspectRatio="none"><polyline fill="none" stroke="'+col+'" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke" points="'+path(v,72,28,3)+'"/></svg>'}
-function item(c,right){return '<div class=item data-go="co" data-id="'+c.id+'">'+logo(c)+'<div class=who>'+nm(c,'t1')+'<div class=t2>'+esc(c.ticker)+(c.sector?' · '+esc(c.sector):'')+(c.suspended?' · Suspended':'')+'</div></div>'+spark(c)+'<div class=px>'+(right||('<div class="t1 num">'+fp(c.price)+'</div>'+pill(chg(c))))+'</div></div>'}
+function spark(c){var h=c.hist.slice(-30);if(h.length<2)return '<span class=spark></span>';var v=h.map(function(x){return x[1]}),col=v[v.length-1]>=v[0]?'var(--up)':'var(--dn)';return '<svg class=spark viewBox="0 0 72 28" preserveAspectRatio="none"><polyline fill="none" stroke="'+col+'" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke" points="'+path(v,72,28,3,c.stable?0.004:0)+'"/></svg>'}
+function subOf(c){return esc(c.ticker)+(isCoin(c)?' · '+esc(kindOf(c))+(c.verified?'':' · Unverified'):(c.sector?' · '+esc(c.sector):''))+(c.delisted?' · Delisted':c.suspended?(isCoin(c)?' · Frozen':' · Suspended'):'')}
+function item(c,right){return '<div class=item data-go="co" data-id="'+c.id+'">'+logo(c)+'<div class=who>'+nm(c,'t1')+'<div class=t2>'+subOf(c)+'</div></div>'+spark(c)+'<div class=px>'+(right||('<div class="t1 num">'+fp(c.price)+'</div>'+pill(chg(c))))+'</div></div>'}
 var SHIELD='<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/><path d="M12 8v4.5M12 16h.01"/></svg>';
 function verified(c){return !!(c&&c.verified)}
 function unvText(){return 'Companies without a checkmark aren\'t officially verified by the exchange.'}
-function unvBanner(){return '<div class=unv role=note>'+SHIELD+'<div><b>Unverified company</b><span>'+unvText()+' Do your own research before trading.</span></div></div>'}
+function unvBanner(c){
+ if(isCoin(c)){
+  if(c.community)return '<div class="unv hot" role=note>'+SHIELD+'<div><b>Community memecoin, high risk</b><span>Launched by a member, not by the exchange'+(c.verified?'':' and not verified')+'. Its price can pump, crash or go to almost nothing in minutes. Only trade what you can afford to lose.</span></div></div>';
+  if(c.type==='memecoin')return '<div class="unv hot" role=note>'+SHIELD+'<div><b>Memecoin, high risk</b><span>Memecoins swing hard on small trades and have random pumps and dumps. Only trade what you can afford to lose.</span></div></div>';
+  return c.verified?'':'<div class=unv role=note>'+SHIELD+'<div><b>Unverified coin</b><span>Coins without a checkmark aren\'t officially verified by the exchange. Do your own research before trading.</span></div></div>';
+ }
+ return '<div class=unv role=note>'+SHIELD+'<div><b>Unverified company</b><span>'+unvText()+' Do your own research before trading.</span></div></div>'}
 function checkNote(){return '<div class=cknote>'+SHIELD+'<span>A gold checkmark next to a company means the exchange has verified it. '+unvText()+(SITE!=='bse'&&B.bse?' <a href="'+esc(B.bse)+'">Open the BSE site</a>':'')+'</span></div>'}
 function listCta(){
  if(!db.me||!db.me.canList)return '';
  return '<div class=cta><div><div class=t>List your company</div><div class=lbl style="margin-top:2px">'+(db.admin?'Staff can list any number of companies.':'Any account can list up to '+db.me.ownMax+' companies ('+db.me.owned+' listed). New listings show as unverified until staff verifies them.')+'</div></div><button class=primary data-go="new" style="flex:0 0 auto">List a company</button></div>';
 }
+function emptyCoins(){return '<div class="card empty"><h2>No coins listed</h2><p>Nothing here matches. Anyone with an account can launch a memecoin.</p></div>'}
 function emptyMarket(){return '<div class="card empty"><h2>No companies yet</h2><p>Nothing is listed on the market yet. Anyone with an account can list a company'+(db.me&&db.me.canList?' right now.':'.')+'</p>'+(db.me&&db.me.canList?'<button class=primary data-go="new">List a company</button>':'')+'</div>'}
 function moneyBanner(){
  if(!db.money.on)return '<div class=banner><span class=coin style="font-size:20px;flex:0 0 auto">'+coin+'</span><div><b>Trading opens when Money is turned on.</b> '+(db.admin?'Turn on Money under Admin › Features, and every account trades with its own balance.':'Prices are live, but buying and selling waits for '+esc(db.money.name)+'.')+'</div></div>';
@@ -607,9 +626,10 @@ function newsFeed(){
   return '<div class=item>'+(h.brk?'<span class="tag brk">Breaking</span> ':'')+'<span class=lbl>'+esc(h.cat)+(h.ticker?' · '+esc(h.ticker):'')+' · '+new Date(h.t).toLocaleDateString()+'</span><div style="margin-top:4px">'+(h.ticker?'<b>'+esc(h.ticker)+'</b> ':'')+esc(h.text)+'</div></div>';
  }).join('')+'</div></section>';
 }
-function filteredCompanies(){
+function filteredCompanies(coins){
  var f=(S.find||'').trim().toLowerCase(),sec=S.sector||'';
- var rows=db.companies.filter(function(c){if(sec&&c.sector!==sec)return false;return !f||c.ticker.toLowerCase().indexOf(f)>=0||c.name.toLowerCase().indexOf(f)>=0||(c.sector||'').toLowerCase().indexOf(f)>=0});
+ var base=coins?COINS().filter(function(c){return !S.ctype||c.type===S.ctype}):STK();
+ var rows=base.filter(function(c){if(!coins&&sec&&c.sector!==sec)return false;return !f||c.ticker.toLowerCase().indexOf(f)>=0||c.name.toLowerCase().indexOf(f)>=0||(c.sector||'').toLowerCase().indexOf(f)>=0});
  var key=S.sort||'mcap',dir=S.dir|| -1;
  var val=function(c){return key==='name'?c.name.toLowerCase():key==='price'?c.price:key==='chg'?chg(c):key==='vol'?c.volume:c.price*c.shares};
  return rows.slice().sort(function(a,b){var x=val(a),y=val(b);return x<y?-dir:x>y?dir:0});
@@ -628,7 +648,7 @@ function logoImgs(){
 }
 var SEARCH_ICO='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.25 3.75c-3.59 0-6.5 2.91-6.5 6.5s2.91 6.5 6.5 6.5c1.795 0 3.419-.726 4.596-1.904 1.178-1.177 1.904-2.801 1.904-4.596 0-3.59-2.91-6.5-6.5-6.5zm-8.5 6.5c0-4.694 3.806-8.5 8.5-8.5s8.5 3.806 8.5 8.5c0 1.986-.682 3.815-1.824 5.262l4.781 4.781-1.414 1.414-4.781-4.781c-1.447 1.142-3.276 1.824-5.262 1.824-4.694 0-8.5-3.806-8.5-8.5z"/></svg>';
 var TICK_PX_S=50;
-function tapeRows(){return db.companies.filter(function(c){return !c.suspended}).slice().sort(function(a,b){return b.price*b.shares-a.price*a.shares})}
+function tapeRows(){return STK().filter(function(c){return !c.suspended}).slice().sort(function(a,b){return b.price*b.shares-a.price*a.shares})}
 function chipHtml(c){var x=chg(c);return '<a class=chip href="'+pathOf('co',c.id)+'" data-go="co" data-id="'+c.id+'"><span class=nm>'+esc(c.name)+'</span><span>'+esc(c.ticker)+'</span><span class=mono>'+fp(c.price)+'</span><span class="'+(x>=0?'u':'d')+'">'+(x>=0?'▲':'▼')+' '+Math.abs(x).toFixed(2)+'%</span></a>'}
 function tape(){
  if(SITE!=='bse'||!db.companies.length)return '';
@@ -736,18 +756,18 @@ function showSuggest(q){
 function siteFoot(){
  var note=checkNote();
  if(SITE!=='bse')return note;
- var links='<a href="/" data-go="home">Home</a><a href="/markets" data-go="list">Listings</a><a href="/overview" data-go="dash">Market Data</a><a href="/press">Press</a><a href="/developers">Developers</a>'
+ var links='<a href="/" data-go="home">Home</a><a href="/markets" data-go="list">Listings</a><a href="/crypto" data-go="crypto">Crypto</a><a href="/overview" data-go="dash">Market Data</a><a href="/press">Press</a><a href="/developers">Developers</a>'
   +(db.me?'<a href="/portfolio" data-go="acct">Portfolio</a>':'<a href="'+esc(signInHref())+'">Sign in</a>')
-  +(db.me&&db.me.canList?'<a href="/new" data-go="new">List a company</a>':'');
+  +(db.me&&db.me.canList?'<a href="/new" data-go="new">List a company</a>':'')+(db.me?'<a href="/crypto/new" data-go="launch">Launch a memecoin</a>':'');
  return '<footer class=bsefoot><a class="wordmark brand" href="/" data-go="home" aria-label="'+esc(BSE_SHORT)+'">'+logoImgs()+'</a><div class=flinks>'+links+'</div>'+note+'<div class=fine><span>© 2026 Bloxburg Stock Exchange · BloxburgStockExchange.Org</span><span>Independent community project. Not affiliated with Roblox, Welcome to Bloxburg or the NYSE.</span></div></footer>';
 }
 function dockNav(){
  if(SITE!=='bse')return '';
- var ico={dash:'<svg viewBox="0 0 24 24"><path d="M4 19h16v2H4zM5 11h3v7H5zm5-6h3v13h-3zm5 4h3v9h-3z"/></svg>',home:'<svg viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1z"/></svg>',list:'<svg viewBox="0 0 24 24"><path d="M5 5h14v2H5zm0 6h14v2H5zm0 6h14v2H5z"/></svg>',acct:'<svg viewBox="0 0 24 24"><path d="M12 3a5 5 0 110 10 5 5 0 010-10zm0 12c4.4 0 8 2.2 8 5v2H4v-2c0-2.8 3.6-5 8-5z"/></svg>'};
- var items=[['home','Home',ico.home],['list','Markets',ico.list],['dash','Data',ico.dash]].concat(db.me?[['acct','Portfolio',ico.acct]]:[['signin','Sign in',ico.acct]]);
+ var ico={dash:'<svg viewBox="0 0 24 24"><path d="M4 19h16v2H4zM5 11h3v7H5zm5-6h3v13h-3zm5 4h3v9h-3z"/></svg>',home:'<svg viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1z"/></svg>',list:'<svg viewBox="0 0 24 24"><path d="M5 5h14v2H5zm0 6h14v2H5zm0 6h14v2H5z"/></svg>',crypto:'<svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 110 18 9 9 0 010-18zm0 2a7 7 0 100 14 7 7 0 000-14zm-1 3h2v1.200c1.200.2 2 .9 2 1.800h-1.800c0-.3-.5-.5-1.200-.5s-1.200.3-1.200.7c0 .5.5.6 1.600.9 1.400.3 2.400.9 2.400 2.200 0 1-.8 1.700-2 1.900V17h-2v-1.100c-1.300-.2-2.200-1-2.200-2h1.900c0 .4.6.7 1.300.7.800 0 1.200-.3 1.200-.7s-.5-.6-1.600-.9C9.200 12.700 8.400 12 8.400 10.800c0-.9.7-1.600 2.600-1.800z"/></svg>',acct:'<svg viewBox="0 0 24 24"><path d="M12 3a5 5 0 110 10 5 5 0 010-10zm0 12c4.4 0 8 2.2 8 5v2H4v-2c0-2.8 3.6-5 8-5z"/></svg>'};
+ var items=[['home','Home',ico.home],['list','Markets',ico.list],['crypto','Crypto',ico.crypto],['dash','Data',ico.dash]].concat(db.me?[['acct','Portfolio',ico.acct]]:[['signin','Sign in',ico.acct]]);
  return '<nav class=dock aria-label="Primary">'+items.map(function(t){
   if(t[0]==='signin') return '<a href="'+esc(signInHref())+'">'+t[2]+t[1]+'</a>';
-  return '<a href="'+pathOf(t[0])+'" data-go="'+t[0]+'" class="'+(S.page===t[0]||(t[0]==='list'&&S.page==='co')?'on':'')+'">'+t[2]+t[1]+'</a>';
+  return '<a href="'+pathOf(t[0])+'" data-go="'+t[0]+'" class="'+(S.page===t[0]||(t[0]==='list'&&S.page==='co'&&!isCoin(C(S.cid)))||(t[0]==='crypto'&&(S.page==='launch'||(S.page==='co'&&isCoin(C(S.cid)))))?'on':'')+'">'+t[2]+t[1]+'</a>';
  }).join('')+'</nav>';
 }
 
@@ -756,13 +776,13 @@ function homeNotice(){
  return '<div class=hm-notice id=top>The BSE API proposal is open for community feedback. <a href="#join">Read now</a></div>';
 }
 function homeRows(){
- var rows=db.companies.filter(function(c){return !c.suspended}).slice().sort(function(a,b){return b.price*b.shares-a.price*a.shares}).slice(0,12);
+ var rows=STK().filter(function(c){return !c.suspended}).slice().sort(function(a,b){return b.price*b.shares-a.price*a.shares}).slice(0,12);
  if(!rows.length)return '<tr><td colspan=4 class=muted>No companies are listed yet.</td></tr>';
  return rows.map(function(c){var x=chg(c);
   return '<tr><td><a href="'+pathOf('co',c.id)+'" data-go="co" data-id="'+c.id+'"><b>'+esc(c.ticker)+'</b></a></td><td>'+esc(c.name)+'</td><td class="r mono">'+fp(c.price)+'</td><td class="r mono '+(x>=0?'hm-up':'hm-down')+'">'+(x>=0?'+':'')+x.toFixed(2)+'%</td></tr>';
  }).join('');
 }
-function homeNote(){return SITE==='bse'&&db.companies.length?'<p class=hm-delay>Live prices in Money, updated every few seconds.</p>':''}
+function homeNote(){return SITE==='bse'&&STK().length?'<p class=hm-delay>Live prices in Money, updated every few seconds.</p>':''}
 function home(){
  var me=db.me;
  return '<main class=hm>'
@@ -829,7 +849,7 @@ addEventListener('scroll',homeSpy,{passive:true});
 
 /* ---------- PAGES ---------- */
 function dash(){
- var all=db.companies,L=all.filter(function(c){return !c.suspended});
+ var all=STK(),L=all.filter(function(c){return !c.suspended});
  if(!all.length)return '<main>'+moneyBanner()+emptyMarket()+'</main>';
  var mc=all.reduce(function(s,c){return s+c.price*c.shares},0),base=all.reduce(function(s,c){return s+c.prevClose*c.shares},0),perf=pct(mc,base);
  var G=L.slice().sort(function(a,b){return chg(b)-chg(a)}).filter(function(c){return chg(c)>=0}),D=L.slice().sort(function(a,b){return chg(a)-chg(b)}).filter(function(c){return chg(c)<0}),V=L.slice().sort(function(a,b){return b.volume-a.volume}),R=all.slice().sort(function(a,b){return b.listed-a.listed});
@@ -844,56 +864,73 @@ function dash(){
  +'<div class=tile><div class=lbl>Listed companies</div><div class=mid style="margin-top:4px">'+all.length+'</div><div class=lbl style="margin-top:4px">'+L.length+' active · '+(all.length-L.length)+' suspended</div></div>'
  +mine+'</div></div></section>'+listCta()
  +'<div class=movers>'+panel('Top gainers',G)+panel('Top decliners',D)+panel('Most active',V)+panel('Recently listed',R)+'</div>'
- +newsFeed()+'</main>';
+ +cryptoPanel()+newsFeed()+'</main>';
+}
+// the crypto side of the market, on the data page: the biggest coins, and a way in
+function cryptoPanel(){
+ var cs=COINS().filter(function(c){return !c.suspended}).sort(function(a,b){return b.price*b.shares-a.price*a.shares}).slice(0,5);
+ if(!cs.length)return '';
+ return '<section class="panel" style="margin-top:12px"><div class=hd><h3>Crypto</h3><a href="/crypto" data-go="crypto" class=lbl>All coins and memecoins ›</a></div><div class=list>'+cs.map(function(c){return item(c)}).join('')+'</div></section>';
 }
 
 function list(){
- if(!db.companies.length)return '<main>'+moneyBanner()+emptyMarket()+'</main>';
+ if(!STK().length)return '<main>'+moneyBanner()+emptyMarket()+'</main>';
  return '<main>'+listCta()+'<div class=search><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.25 3.75c-3.59 0-6.5 2.91-6.5 6.5s2.91 6.5 6.5 6.5c1.795 0 3.419-.726 4.596-1.904 1.178-1.177 1.904-2.801 1.904-4.596 0-3.59-2.91-6.5-6.5-6.5zm-8.5 6.5c0-4.694 3.806-8.5 8.5-8.5s8.5 3.806 8.5 8.5c0 1.986-.682 3.815-1.824 5.262l4.781 4.781-1.414 1.414-4.781-4.781c-1.447 1.142-3.276 1.824-5.262 1.824-4.694 0-8.5-3.806-8.5-8.5z"/></svg><input id=find type=search placeholder="Search companies" value="'+esc(S.find)+'" autocomplete=off aria-label="Search companies"></div>'
  +sectorBar()
  +'<div class=tbl id=rows>'+rowsOf(filteredCompanies())+'</div></main>';
 }
 
-function rowsOf(rows){if(!rows.length)return '<div class=lbl style="padding:16px">No companies match.</div>';
- return '<div class="tr th"><div>'+sortBtn('name','Company')+'</div><div>'+sortBtn('price','Price')+'</div><div>'+sortBtn('chg','Change')+'</div><div>Chart</div><div>'+sortBtn('mcap','Market cap')+'</div><div>'+sortBtn('vol','Volume')+'</div></div>'
- +rows.map(function(c){return '<div class="tr go" data-go="co" data-id="'+c.id+'"><div class=co>'+logo(c)+'<div class=who>'+nm(c,'t1')+'<div class=t2>'+esc(c.ticker)+(c.sector?' · '+esc(c.sector):'')+(c.suspended?' · Suspended':'')+'</div></div></div>'
+function rowsOf(rows,coins){if(!rows.length)return '<div class=lbl style="padding:16px">'+(coins?'No coins match.':'No companies match.')+'</div>';
+ return '<div class="tr th"><div>'+sortBtn('name',coins?'Coin':'Company')+'</div><div>'+sortBtn('price','Price')+'</div><div>'+sortBtn('chg','Change')+'</div><div>Chart</div><div>'+sortBtn('mcap','Market cap')+'</div><div>'+sortBtn('vol','Volume')+'</div></div>'
+ +rows.map(function(c){return '<div class="tr go" data-go="co" data-id="'+c.id+'"><div class=co>'+logo(c)+'<div class=who>'+nm(c,'t1')+'<div class=t2>'+subOf(c)+'</div></div></div>'
  +'<div class=pxc><div style="font-weight:700">'+fp(c.price)+'</div><div class=capm>'+pill(chg(c))+'</div></div><div>'+pill(chg(c))+'</div><div style="display:flex;justify-content:flex-end">'+spark(c)+'</div><div>'+big(c.price*c.shares)+'</div><div>'+c.volume.toLocaleString()+'</div></div>'}).join('');
 }
 
 function holdingsValue(){if(!db.me)return 0;return Object.keys(db.me.holdings).reduce(function(s,id){var c=C(id);return s+(c?c.price*db.me.holdings[id].qty:0)},0)}
 function owned(c){var h=db.me&&db.me.holdings[c.id];return h?h.qty:0}
-function coChart(c){return chart(c.hist.slice(-S.range),'co'+c.id,innerWidth<700?220:320)}
+function coChart(c){return chart(c.hist.slice(-S.range),'co'+c.id,innerWidth<700?220:320,null,c.stable?0.004:0)}
 function ticket(c){
  if(!db.me)return '<div class=tile><div style="font-weight:800;margin-bottom:4px">Trade '+esc(c.ticker)+'</div><div class=note style="margin-bottom:12px">Sign in to buy and sell with your money.</div><button class="primary big" data-client="'+signInHref()+'">Sign in</button></div>';
  if(!db.money.on)return '<div class=tile><div style="font-weight:800;margin-bottom:4px">Trade '+esc(c.ticker)+'</div><div class=note>Trading opens when Money is turned on.</div></div>';
  if(!db.me.accepted)return '<div class=tile><div style="font-weight:800;margin-bottom:6px">Before you trade</div><div class=note style="margin-bottom:12px">'+esc(db.money.disclaimer||'')+'</div><button class="primary big" data-accept>Accept and continue</button></div>';
- if(c.suspended)return '<div class=tile><div style="font-weight:800;margin-bottom:4px">Trading paused</div><div class=note>This listing is suspended.</div></div>';
+ if(c.delisted)return '<div class=tile><div style="font-weight:800;margin-bottom:4px">Delisted</div><div class=note>This coin has been delisted and can\'t be traded.</div></div>';
+ if(c.suspended)return '<div class=tile><div style="font-weight:800;margin-bottom:4px">Trading paused</div><div class=note>'+(isCoin(c)?'This coin is frozen.':'This listing is suspended.')+'</div></div>';
  var buy=S.side==='buy';
  return '<div class="tile ticket"><div class=side><button class="'+(buy?'on b':'')+'" data-side=buy>Buy</button><button class="'+(!buy?'on s':'')+'" data-side=sell>Sell</button></div>'
- +'<div class=lbl style="margin-bottom:6px">Shares</div><div class=qty><button data-step=-1 aria-label="Fewer">−</button><input id=qty type=number inputmode=numeric min=1 step=1 placeholder="0" value="'+esc(S.q)+'"><button data-step=1 aria-label="More">+</button></div>'
+ +'<div class=lbl style="margin-bottom:6px">'+(isCoin(c)?'Amount':'Shares')+'</div><div class=qty><button data-step=-1 aria-label="Fewer">−</button><input id=qty type=number inputmode='+(isCoin(c)?'decimal':'numeric')+' min='+(isCoin(c)?'0.0001':'1')+' step='+(isCoin(c)?'0.0001':'1')+' placeholder="0" value="'+esc(S.q)+'"><button data-step=1 aria-label="More">+</button></div>'
  +'<div class=presets>'+[25,50,75,100].map(function(p){return '<button data-preset="'+p+'">'+(p===100?'Max':p+'%')+'</button>'}).join('')+'</div>'
- +'<div class=sum><span>Price</span><b id=tk-px>'+fp(c.price)+'</b></div><div class=sum><span>Estimated '+(buy?'cost':'proceeds')+'</span><b id=tk-tot>'+fmt(0)+'</b></div><div class=sum><span>Money after</span><b id=tk-after>'+fmt(db.me.cash)+'</b></div>'
+ +'<div class=sum><span>Price</span><b id=tk-px>'+fp(c.price)+'</b></div><div class=sum><span>'+(isCoin(c)?'Estimated ':'Estimated ')+(buy?'cost':'proceeds')+'</span><b id=tk-tot>'+fmt(0)+'</b></div><div class=sum><span>Money after</span><b id=tk-after>'+fmt(db.me.cash)+'</b></div>'
  +'<div class=err id=tk-err></div><button class="big '+(buy?'buy':'sell')+'" id=tk-go>'+(buy?'Buy ':'Sell ')+esc(c.ticker)+'</button>'
  +'<div class=lbl style="margin-top:10px;text-align:center">'+coin+fmt(db.me.cash)+' Money available · you own '+qn(owned(c))+'</div></div>'}
-function maxQty(c){return S.side==='buy'?Math.floor(db.me.cash/c.price):Math.floor(owned(c))}
-function updTicket(){var c=C(S.cid);if(!c||!$('#tk-go'))return;var q=Math.floor(+($('#qty').value||0));S.q=$('#qty').value;var tot=q>0?q*c.price:0,buy=S.side==='buy',after=buy?db.me.cash-tot:db.me.cash+tot;
+// a coin order fills at the midpoint of the price before and after its own impact, so an estimate
+// uses the same maths (price × e^(K × amount / supply), at most 5× an order)
+function estCost(c,side,q){if(!isCoin(c))return q*c.price;var mv=Math.min((c.k||0)*q/Math.max(c.shares,1),Math.log(5)),post=c.price*Math.exp((side==='buy'?1:-1)*mv);return q*Math.max(1e-6,(c.price+post)/2)}
+var q4=function(x){return Math.floor(x*1e4+1e-6)/1e4};
+function maxQty(c){
+ if(S.side!=='buy')return isCoin(c)?q4(owned(c)):Math.floor(owned(c));
+ if(!isCoin(c))return Math.floor(db.me.cash/c.price);
+ var lo=0,hi=Math.min(db.me.cash/c.price,c.shares);if(estCost(c,'buy',hi)<=db.me.cash)return q4(hi);
+ for(var i=0;i<40;i++){var mid=(lo+hi)/2;if(estCost(c,'buy',mid)<=db.me.cash)lo=mid;else hi=mid}
+ return q4(lo)}
+function qtyOf(c){var v=+($('#qty').value||0);return isCoin(c)?q4(v):Math.floor(v)}
+function updTicket(){var c=C(S.cid);if(!c||!$('#tk-go'))return;var q=qtyOf(c);S.q=$('#qty').value;var tot=q>0?estCost(c,S.side,q):0,buy=S.side==='buy',after=buy?db.me.cash-tot:db.me.cash+tot;
  $('#tk-px').textContent=fp(c.price);$('#tk-tot').textContent=fmt(tot);var a=$('#tk-after');a.textContent=(after<0?'−':'')+fmt(Math.abs(after));a.className=after<0?'dn':'';
- var err=buy&&after<0?'Not enough money':!buy&&q>owned(c)?'You own '+qn(owned(c))+' shares':'';$('#tk-err').textContent=err;$('#tk-go').disabled=!!err||!(q>0)||BUSY}
+ var err=buy&&after<0?'Not enough money':!buy&&q>owned(c)+1e-6?'You own '+qn(owned(c))+' '+unit(c):isCoin(c)&&q>0&&tot<0.01?'Worth less than a cent. Trade a little more.':'';$('#tk-err').textContent=err;$('#tk-go').disabled=!!err||!(q>0)||BUSY}
 var EXPORT_ICON='<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5"/><path d="M4 15v3a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-3"/></svg>';
 var EXPORT_OK='<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 function exportImage(b){if(b.disabled)return;var tk=b.getAttribute('data-export'),lab=b.querySelector('.xpl');b.disabled=true;b.classList.add('busy');lab.textContent='Exporting…';
  var done=function(ok){b.classList.remove('busy');b.innerHTML=(ok?EXPORT_OK:EXPORT_ICON)+'<span class=xpl>'+(ok?'Downloaded':'Couldn\'t export')+'</span>';setTimeout(function(){b.disabled=false;b.innerHTML=EXPORT_ICON+'<span class=xpl>Export image</span>'},2200)};
- fetch('/i/markets/export.png?c='+encodeURIComponent(tk)+'&r='+S.range,{credentials:'same-origin'}).then(function(r){if(!r.ok)throw 0;return r.blob()}).then(function(bl){if(!bl.size)throw 0;var u=URL.createObjectURL(bl),a=document.createElement('a');a.href=u;a.download=tk+'-stock.png';document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(u)},4000);done(true)}).catch(function(){done(false)})}
-function coPage(){var c=C(S.cid);if(!c)return '<main><div class="card empty"><h2>Company not found</h2><p>It may have been delisted.</p><button data-go="list">Browse the market</button></div></main>';
+ fetch('/i/markets/export.png?c='+encodeURIComponent(tk)+'&r='+S.range,{credentials:'same-origin'}).then(function(r){if(!r.ok)throw 0;return r.blob()}).then(function(bl){if(!bl.size)throw 0;var u=URL.createObjectURL(bl),a=document.createElement('a');a.href=u;a.download=tk+(isCoin(CT(tk))?'-coin.png':'-stock.png');document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(u)},4000);done(true)}).catch(function(){done(false)})}
+function coPage(){var c=C(S.cid);if(!c)return '<main><div class="card empty"><h2>Not found</h2><p>It may have been delisted.</p><button data-go="list">Browse the market</button></div></main>';
  var news=db.headlines.filter(function(h){return h.ticker===c.ticker});
- var canEdit=db.me&&(db.admin||(c.owner&&c.owner.handle===db.me.handle));
+ var canEdit=db.me&&(db.admin||(!isCoin(c)&&c.owner&&c.owner.handle===db.me.handle));
  var h=db.me&&db.me.holdings[c.id];
- var pos=h?'<div class=tile><div style="font-weight:800;margin-bottom:8px">Your position</div><div class=sum><span>Shares</span><b>'+qn(h.qty)+'</b></div><div class=sum><span>Market value</span><b id=pos-v>'+fmt(h.qty*c.price)+'</b></div><div class=sum><span>Average cost</span><b>'+fp(h.cost/h.qty)+'</b></div><div class=sum><span>Return</span><b id=pos-r class="'+(h.qty*c.price-h.cost>=0?'up':'dn')+'">'+(h.qty*c.price-h.cost>=0?'+':'−')+fmt(Math.abs(h.qty*c.price-h.cost))+'</b></div></div>':(db.me&&db.money.on?'<div class=tile><div style="font-weight:800;margin-bottom:4px">Your position</div><div class=note>You don\'t own any '+esc(c.ticker)+' yet.</div></div>':'');
- var about='<div class=tile><div style="font-weight:800;margin-bottom:6px">About '+esc(c.name)+'</div><div style="margin-bottom:12px">'+(c.description?esc(c.description):'<span class=note>No description yet.</span>')+'</div>'+(c.owner?'<div class=lbl style="margin-bottom:6px">Founded by</div>'+founder(c.owner):'<div class=lbl>Listed by '+esc(db.instance)+' staff</div>')+'</div>';
+ var pos=h?'<div class=tile><div style="font-weight:800;margin-bottom:8px">Your position</div><div class=sum><span>'+(isCoin(c)?'Coins':'Shares')+'</span><b>'+qn(h.qty)+'</b></div><div class=sum><span>Market value</span><b id=pos-v>'+fmt(h.qty*c.price)+'</b></div><div class=sum><span>Average cost</span><b>'+fp(h.cost/h.qty)+'</b></div><div class=sum><span>Return</span><b id=pos-r class="'+(h.qty*c.price-h.cost>=0?'up':'dn')+'">'+(h.qty*c.price-h.cost>=0?'+':'−')+fmt(Math.abs(h.qty*c.price-h.cost))+'</b></div></div>':(db.me&&db.money.on?'<div class=tile><div style="font-weight:800;margin-bottom:4px">Your position</div><div class=note>You don\'t own any '+esc(c.ticker)+' yet.</div></div>':'');
+ var about='<div class=tile><div style="font-weight:800;margin-bottom:6px">About '+esc(c.name)+'</div><div style="margin-bottom:12px">'+(c.description?esc(c.description):'<span class=note>No description yet.</span>')+'</div>'+(c.owner?'<div class=lbl style="margin-bottom:6px">'+(isCoin(c)?'Created by':'Founded by')+'</div>'+founder(c.owner):'<div class=lbl>'+(isCoin(c)?'Listed by the exchange':'Listed by '+esc(db.instance)+' staff')+'</div>')+'</div>';
  var newsP=news.length?'<div class="panel newsfeed" style="margin:0"><div class=hd><h3>News</h3></div><div class=list>'+news.slice(0,6).map(function(h){return '<div class=item>'+(h.brk?'<span class="tag brk">Breaking</span> ':'')+'<span class=lbl>'+esc(h.cat)+' · '+new Date(h.t).toLocaleDateString()+'</span><div style="margin-top:4px">'+esc(h.text)+'</div></div>'}).join('')+'</div></div>':'';
  return '<main>'+moneyBanner()+'<div class=wide2><div class=lcol style="display:flex;flex-direction:column;gap:12px;min-width:0"><div class=card style="padding:0;margin:0">'
- +'<div class="between cohead"><div style="display:flex;gap:14px;align-items:center;min-width:0">'+logo(c,'lg')+'<div style="min-width:0">'+nm(c,'coname')+'<div class=lbl>'+esc(c.ticker)+(c.sector?' · '+esc(c.sector):'')+(c.suspended?' · <span class="tag brk">Suspended</span>':'')+'</div></div></div>'+'<div class=hbtns><button class="small xp" data-export="'+esc(c.ticker)+'" title="Download a picture of this stock" aria-label="Export image">'+EXPORT_ICON+'<span class=xpl>Export image</span></button>'+(canEdit?'<button class=small data-go="edit" data-id="'+c.id+'">Edit</button>':'')+'</div></div>'
- +(verified(c)?'':'<div style="padding:14px 20px 0">'+unvBanner()+'</div>')
+ +'<div class="between cohead"><div style="display:flex;gap:14px;align-items:center;min-width:0">'+logo(c,'lg')+'<div style="min-width:0">'+nm(c,'coname')+'<div class=lbl>'+esc(c.ticker)+(isCoin(c)?' · '+esc(kindOf(c)):(c.sector?' · '+esc(c.sector):''))+(c.delisted?' · <span class="tag brk">Delisted</span>':c.suspended?' · <span class="tag brk">'+(isCoin(c)?'Frozen':'Suspended')+'</span>':'')+'</div></div></div>'+'<div class=hbtns><button class="small xp" data-export="'+esc(c.ticker)+'" title="Download a picture of this '+(isCoin(c)?'coin':'stock')+'" aria-label="Export image">'+EXPORT_ICON+'<span class=xpl>Export image</span></button>'+(canEdit?'<button class=small data-go="edit" data-id="'+c.id+'">Edit</button>':'')+'</div></div>'
+ +((verified(c)&&!(isCoin(c)&&(c.community||c.type==='memecoin')))?'':'<div style="padding:14px 20px 0">'+unvBanner(c)+'</div>')
  +'<div class=between style="padding:16px 20px 0;align-items:flex-end"><div><div class="big xl" id=px>'+fp(c.price)+'</div><div class=row style="gap:8px;margin-top:6px"><span id=chg style="flex:0 0 auto">'+pill(chg(c))+'</span><span class=lbl style="flex:0 0 auto">vs. previous close</span></div></div>'
  +'<div style="display:flex;align-items:center;gap:12px"><span class=mstatus><span class=pulse></span><span class=live>Live</span></span><div class=seg>'+[[30,'1M'],[90,'3M'],[200,'All']].map(function(a){return '<button class="'+(S.range===a[0]?'on':'')+'" data-range="'+a[0]+'">'+a[1]+'</button>'}).join('')+'</div></div></div>'
  +'<div id=live style="margin-top:10px">'+coChart(c)+'</div>'
@@ -901,21 +938,21 @@ function coPage(){var c=C(S.cid);if(!c)return '<main><div class="card empty"><h2
  +'<div class=rail>'+ticket(c)+pos+'</div></div></main>';
 }
 
-function stats(c){var h=c.hist.slice(-S.range).map(function(x){return x[1]}),lo=h.length?Math.min.apply(null,h):c.price,hi=h.length?Math.max.apply(null,h):c.price;return '<div><span class=lbl>Market cap</span><b>'+big(c.price*c.shares)+'</b></div><div><span class=lbl>Volume</span><b>'+c.volume.toLocaleString()+'</b></div><div><span class=lbl>Range</span><b>'+fp(lo)+' – '+fp(hi)+'</b></div><div><span class=lbl>Shares</span><b>'+c.shares.toLocaleString()+'</b></div><div><span class=lbl>Listed</span><b>'+new Date(c.listed).toLocaleDateString()+'</b></div>'}
+function stats(c){var h=c.hist.slice(-S.range).map(function(x){return x[1]}),lo=h.length?Math.min.apply(null,h):c.price,hi=h.length?Math.max.apply(null,h):c.price;return '<div><span class=lbl>Market cap</span><b>'+big(c.price*c.shares)+'</b></div><div><span class=lbl>Volume</span><b>'+c.volume.toLocaleString()+'</b></div><div><span class=lbl>Range</span><b>'+fp(lo)+' – '+fp(hi)+'</b></div><div><span class=lbl>'+(isCoin(c)?'Supply':'Shares')+'</span><b>'+c.shares.toLocaleString()+'</b></div><div><span class=lbl>Listed</span><b>'+new Date(c.listed).toLocaleDateString()+'</b></div>'}
 function updateLive(){var c=C(S.cid);if(!c)return;var l=$('#live');if(l&&!l.querySelector('.xh[style*="block"]'))l.innerHTML=coChart(c);var p=$('#px');if(p)p.textContent=fp(c.price);var g=$('#chg');if(g)g.innerHTML=pill(chg(c));var s=$('#stats');if(s)s.innerHTML=stats(c);var pp=$('#ppl');if(pp)pp.innerHTML=holdersPanel(c)+tradesPanel(c);var h=db.me&&db.me.holdings[c.id];if(h&&$('#pos-v')){$('#pos-v').textContent=fmt(h.qty*c.price);var r=h.qty*c.price-h.cost,e=$('#pos-r');e.textContent=(r>=0?'+':'−')+fmt(Math.abs(r));e.className=r>=0?'up':'dn'}updTicket()}
-function trade(){var c=C(S.cid),q=Math.floor(+$('#qty').value);
+function trade(){var c=C(S.cid),q=c?qtyOf(c):0;
  if(!c||!(q>0)||BUSY)return;BUSY=true;$('#tk-go').disabled=true;
- api('trade',{id:c.id,side:S.side,qty:q}).then(function(st){BUSY=false;db=st;S.q='';render();toast((S.side==='buy'?'Bought ':'Sold ')+qn(q)+' '+c.ticker+' for '+fmt(q*c.price))},function(e){BUSY=false;toast(e.message,true);updTicket()})}
+ api('trade',{id:c.id,side:S.side,qty:q}).then(function(st){BUSY=false;db=st;S.q='';render();toast((S.side==='buy'?'Bought ':'Sold ')+qn(q)+' '+c.ticker+' for about '+fmt(estCost(c,S.side,q)))},function(e){BUSY=false;toast(e.message,true);updTicket()})}
 function acct(){if(!db.me)return '<main><div class="card empty"><h2>Your portfolio</h2><p>Sign in to trade with your money.</p><button class=primary data-client="'+signInHref()+'">Sign in</button>'+(SITE==='bse'?'<p style="margin-top:14px"><a href="/signup?next=%2Fportfolio">No account? Create a BSE account</a></p>':'')+'</div></main>';
  var a=db.me;
  var rows=Object.keys(a.holdings).map(function(id){var c=C(id),p=a.holdings[id];return c?{c:c,qty:p.qty,cost:p.cost,v:c.price*p.qty}:null}).filter(Boolean).sort(function(x,y){return y.v-x.v});
  var val=rows.reduce(function(s,e){return s+e.v},0),cost=rows.reduce(function(s,e){return s+e.cost},0),ret=val-cost,day=dayPnL();
  return '<main>'+moneyBanner()+'<div class=summary><div class=tile><div class=lbl>Total value</div><div class=big>'+(a.cash==null?fmt(val):eq(a.cash+val))+'</div>'
  +'<div class="num '+(day>=0?'up':'dn')+'" style="margin-top:8px;font-weight:700">'+(day>=0?'+':'−')+fmt(Math.abs(day))+' today</div>'
- +'<div class=row style="gap:20px;margin-top:14px">'+(a.cash==null?'':'<div style="flex:0 0 auto"><div class=lbl>Money</div><div style="font-weight:700" class=num>'+fmt(a.cash)+'</div></div>')+'<div style="flex:0 0 auto"><div class=lbl>In shares</div><div style="font-weight:700" class=num>'+fmt(val)+'</div></div><div style="flex:0 0 auto"><div class=lbl>Return</div><div style="font-weight:700" class="num '+(ret>=0?'up':'dn')+'">'+(ret>=0?'+':'−')+fmt(Math.abs(ret))+'</div></div></div></div>'
+ +'<div class=row style="gap:20px;margin-top:14px">'+(a.cash==null?'':'<div style="flex:0 0 auto"><div class=lbl>Money</div><div style="font-weight:700" class=num>'+fmt(a.cash)+'</div></div>')+'<div style="flex:0 0 auto"><div class=lbl>In investments</div><div style="font-weight:700" class=num>'+fmt(val)+'</div></div><div style="flex:0 0 auto"><div class=lbl>Return</div><div style="font-weight:700" class="num '+(ret>=0?'up':'dn')+'">'+(ret>=0?'+':'−')+fmt(Math.abs(ret))+'</div></div></div></div>'
  +'<div class=tile><div class=lbl>Allocation</div>'+allocBlock()+'</div></div>'
- +'<div class=panel style="padding:0"><div class=hd><h3>Holdings</h3><span class=lbl>'+esc(a.name)+' · '+who(a)+'</span></div>'+(rows.length?'<div class="tr th hold"><div>Company</div><div>Shares</div><div>Price</div><div>Value</div><div>Return</div><div>Chart</div></div>'+rows.map(function(e){var r=e.v-e.cost,c=e.c;return '<div class="tr go hold" data-go="co" data-id="'+c.id+'"><div class=co>'+logo(c)+'<div class=who>'+nm(c,'t1')+'<div class=t2>'+qn(e.qty)+' shares · '+esc(c.ticker)+'</div></div></div><div class=pxc><div class=dsk>'+qn(e.qty)+'</div><div class=capm style="font-weight:700">'+fmt(e.v)+'</div><div class="capm '+(r>=0?'up':'dn')+'" style="font-size:13px">'+(r>=0?'+':'−')+fmt(Math.abs(r))+'</div></div><div>'+fp(c.price)+'</div><div>'+fmt(e.v)+'</div><div class="'+(r>=0?'up':'dn')+'">'+(r>=0?'+':'−')+fmt(Math.abs(r))+'</div><div style="display:flex;justify-content:flex-end">'+spark(c)+'</div></div>'}).join(''):'<div class=lbl style="padding:0 16px 16px">No holdings yet. Pick a company on the Markets tab to buy your first shares.</div>')+'</div>'
- +'<div class=panel><div class=hd><h3>Activity</h3></div>'+(a.txns.length?'<div style="overflow-x:auto"><table><tr><th>Order</th><th>Shares</th><th class=m>Price</th><th>Total</th><th class=m>When</th></tr>'
+ +'<div class=panel style="padding:0"><div class=hd><h3>Holdings</h3><span class=lbl>'+esc(a.name)+' · '+who(a)+'</span></div>'+(rows.length?'<div class="tr th hold"><div>Asset</div><div>Amount</div><div>Price</div><div>Value</div><div>Return</div><div>Chart</div></div>'+rows.map(function(e){var r=e.v-e.cost,c=e.c;return '<div class="tr go hold" data-go="co" data-id="'+c.id+'"><div class=co>'+logo(c)+'<div class=who>'+nm(c,'t1')+'<div class=t2>'+qn(e.qty)+' '+unit(c)+' · '+esc(c.ticker)+'</div></div></div><div class=pxc><div class=dsk>'+qn(e.qty)+'</div><div class=capm style="font-weight:700">'+fmt(e.v)+'</div><div class="capm '+(r>=0?'up':'dn')+'" style="font-size:13px">'+(r>=0?'+':'−')+fmt(Math.abs(r))+'</div></div><div>'+fp(c.price)+'</div><div>'+fmt(e.v)+'</div><div class="'+(r>=0?'up':'dn')+'">'+(r>=0?'+':'−')+fmt(Math.abs(r))+'</div><div style="display:flex;justify-content:flex-end">'+spark(c)+'</div></div>'}).join(''):'<div class=lbl style="padding:0 16px 16px">No holdings yet. Pick a company on the Markets tab, or a coin on the Crypto tab, to make your first buy.</div>')+'</div>'
+ +'<div class=panel><div class=hd><h3>Activity</h3></div>'+(a.txns.length?'<div style="overflow-x:auto"><table><tr><th>Order</th><th>Amount</th><th class=m>Price</th><th>Total</th><th class=m>When</th></tr>'
  +a.txns.map(function(t){return '<tr><td><span class="'+(t.side==='buy'?'up':'dn')+'" style="font-weight:700">'+(t.side==='buy'?'Buy':'Sell')+'</span> '+esc(t.ticker)+'</td><td>'+qn(t.qty)+'</td><td class=m>'+fp(t.price)+'</td><td>'+(t.side==='buy'?'−':'+')+fmt(t.total)+'</td><td class=m>'+new Date(t.t).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+'</td></tr>'}).join('')+'</table></div>':'<div class=lbl style="padding:0 16px 16px">No orders yet.</div>')+'</div></main>';
 }
 
@@ -954,13 +991,59 @@ function submitCompany(){
  readFile($('#f-logo')).then(send,function(e){err.textContent=e.message;btn.disabled=false});
 }
 
+
+/* ---------- CRYPTO: coins and memecoins ---------- */
+function ctabs(){var T=[['','All'],['crypto','Crypto'],['memecoin','Memecoins']],n=COINS();
+ return '<div class=filters role=tablist aria-label="Coin type">'+T.map(function(t){var k=t[0]?n.filter(function(c){return c.type===t[0]}).length:n.length;return '<button type=button class="'+(S.ctype===t[0]?'on':'')+'" data-ctype="'+t[0]+'">'+t[1]+' ('+k+')</button>'}).join('')+'</div>'}
+function launchCta(){var k=db.crypto||{};
+ return '<div class=cta><div><div class=t>Launch your own memecoin</div><div class=lbl style="margin-top:2px">Choose a name, ticker, logo and supply. Launching costs '+fmt(k.fee||0)+' from your balance. Community memecoins are unverified and high risk.</div></div>'+(db.me?'<button class=primary data-go="launch" style="flex:0 0 auto">Launch a memecoin</button>':'<button class=primary data-client="'+signInHref()+'" style="flex:0 0 auto">Sign in to launch</button>')+'</div>'}
+function cryptoPage(){
+ return '<main>'+moneyBanner()+'<div class=h2 style="margin:6px 0 4px">Crypto</div><div class=note style="margin-bottom:14px">Coins and memecoins trade with the same Money balance as stocks, in fractions down to 0.0001. Memecoins swing hard on small trades, with random pumps and dumps. Coins without a gold checkmark are unverified.</div>'
+ +launchCta()+'<div class=search>'+SEARCH_ICO+'<input id=findc type=search placeholder="Search coins" value="'+esc(S.find)+'" autocomplete=off aria-label="Search coins"></div>'
+ +ctabs()+'<div class=tbl id=rowsc>'+rowsOf(filteredCompanies(true),true)+'</div></main>'}
+function launchPage(){
+ var k=db.crypto||{},me=db.me;
+ var card=function(h,t,b){return '<main><div class="card empty"><h2>'+h+'</h2><p>'+t+'</p>'+(b||'<button data-go="crypto">Back to Crypto</button>')+'</div></main>'};
+ if(!me)return card('Launch a memecoin','Sign in to launch a memecoin.','<button class=primary data-client="'+signInHref()+'">Sign in</button>');
+ if(!db.money.on)return card('Launch a memecoin','Launching opens when Money is turned on.');
+ if(!k.launchOn&&!db.admin)return card('Launches are paused','Memecoin launches are switched off for now.');
+ if(!me.accepted)return '<main><div class="card" style="padding:24px;max-width:560px;margin:0 auto"><div class=h2>Before you launch</div><div class=note style="margin:8px 0 14px">'+esc(db.money.disclaimer||'')+'</div><button class="primary big" data-accept>Accept and continue</button></div></main>';
+ if(!db.admin&&k.used>=k.perDay)return card('Daily launch limit reached','You can launch '+k.perDay+' coin'+(k.perDay===1?'':'s')+' every 24 hours. Try again later.');
+ var fee=db.admin?0:k.fee,broke=me.cash!=null&&fee>me.cash;
+ return '<main><div class="dlg wide"><div class=card style="padding:24px">'
+ +'<div class=h2>Launch a memecoin</div><div class=note style="margin-bottom:14px">Anyone can trade it in Money from the moment it launches. You are shown as its creator.</div>'
+ +'<div class="unv hot" style="margin:0 0 16px" role=note>'+SHIELD+'<div><b>Community memecoin, high risk</b><span>It will be listed as unverified. Staff can verify, freeze or delist it. Memecoins can pump and crash in minutes.</span></div></div>'
+ +'<div class=preview><span id=pv-logo><span class="logo-img lg round">TICK</span></span><div style="min-width:0"><div class=nm style="font-weight:800"><span id=pv-name>Coin name</span></div><div class=lbl id=pv-sub>TICKER · Community memecoin</div></div><div style="margin-left:auto;text-align:right" id=pv-cap></div></div>'
+ +'<label class=f><span>Coin name<i id=ln-name>0/40</i></span><input id=l-name maxlength=40 placeholder="Moon Pizza"></label>'
+ +'<div class=row style="gap:12px"><label class=f><span>Ticker</span><input id=l-ticker maxlength=8 placeholder="MOONPZ" style="text-transform:uppercase;font-weight:700;letter-spacing:.05em"></label><label class=f><span>Supply (coins)</span><input id=l-supply type=number min='+k.supplyMin+' max='+k.supplyMax+' step=1 value="1000000000"></label></div>'
+ +'<div class=note style="margin:-6px 0 14px">Tickers are 3–8 letters or numbers, starting with a letter. Supply is '+k.supplyMin.toLocaleString()+' to '+k.supplyMax.toLocaleString()+' coins. The starting price is the starting market cap ('+fmt(k.startCap)+') spread over the supply.</div>'
+ +'<label class=f><span>What is it?<i id=ln-desc>0/200</i></span><textarea id=l-desc maxlength=200 placeholder="A coin for the pizza place regulars."></textarea></label>'
+ +'<label class=f><span>Logo</span><input id=l-logo type=file accept="image/png,image/jpeg,image/gif,image/webp"></label>'
+ +'<div class=sum><span>Launch fee</span><b>'+(fee?fmt(fee):'Free for staff')+'</b></div><div class=sum><span>Your allocation</span><b>'+(k.creatorPct>0?k.creatorPct+'% of the supply':'None. You buy like everyone else')+'</b></div><div class=sum><span>Your Money</span><b class="'+(broke?'dn':'')+'">'+fmt(me.cash||0)+'</b></div>'
+ +'<div class=err id=l-err>'+(broke?'You don\'t have enough Money to launch.':'')+'</div><div class=row style="gap:8px"><button data-back>Cancel</button><button class=primary id=l-go'+(broke?' disabled':'')+'>Launch for '+(fee?fmt(fee):'free')+'</button></div></div></div></main>'}
+function launchPreview(){var n=$('#l-name');if(!n)return;var k=db.crypto||{},t=$('#l-ticker'),sup=+$('#l-supply').value;
+ $('#ln-name').textContent=n.value.length+'/40';$('#ln-desc').textContent=$('#l-desc').value.length+'/200';$('#pv-name').textContent=n.value||'Coin name';
+ var tk=t.value.toUpperCase().replace(/[^A-Z0-9]/g,'');if(t.value!==tk)t.value=tk;$('#pv-sub').textContent=(tk||'TICKER')+' · Community memecoin';
+ if(sup>0)$('#pv-cap').innerHTML='<div class=num style="font-weight:700">'+fp(Math.max(k.floor||1e-6,k.startCap/sup))+'</div><div class=lbl>'+big(k.startCap)+' cap</div>';
+ var box=$('#pv-logo'),span=box&&box.querySelector('span.logo-img');if(span)span.textContent=(tk||'TICK').slice(0,4)}
+function previewCoinLogo(){var inp=$('#l-logo'),box=$('#pv-logo');if(!inp||!box||!inp.files||!inp.files[0])return;var f=inp.files[0];if(f.size>1e6)return toast('The logo must be under 1 MB',true);var r=new FileReader();r.onload=function(){box.innerHTML='<img class="logo-img lg round" src="'+r.result+'" alt="">'};r.readAsDataURL(f)}
+function submitLaunch(){
+ var err=$('#l-err'),btn=$('#l-go'),k=db.crypto||{};
+ var body={name:$('#l-name').value.trim(),ticker:$('#l-ticker').value.trim().toUpperCase(),supply:+$('#l-supply').value,description:$('#l-desc').value.trim()};
+ var bad=body.name.length<2?'Give the coin a name':!/^[A-Z][A-Z0-9]{2,7}$/.test(body.ticker)?'Tickers are 3 to 8 letters or numbers, starting with a letter':CT(body.ticker)?'That ticker is taken':body.description.length<10?'Describe the coin in a sentence':!(body.supply>=k.supplyMin&&body.supply<=k.supplyMax)?'Supply is between '+k.supplyMin.toLocaleString()+' and '+k.supplyMax.toLocaleString()+' coins':'';
+ if(bad){err.textContent=bad;return}
+ if(!confirm('Launch '+body.ticker+' for '+(db.admin?'free':fmt(k.fee))+'? The fee is not returned.'))return;
+ err.textContent='';btn.disabled=true;
+ readFile($('#l-logo')).then(function(logo){if(logo)body.logo=logo;return api('launch',body)}).then(function(st){db=st;toast(body.ticker+' is live');setTimeout(function(){go('co',(CT(body.ticker)||{}).id||body.ticker)},500)},function(e){err.textContent=e.message;btn.disabled=false});
+}
+
 /* ---------- ADMIN ---------- */
 function act(action,body,ask){if(ask&&!confirm(ask))return Promise.resolve();
  return api('admin/'+action,body||{}).then(function(r){db=r.state;AD=r.admin;render();toast('Done')},function(e){toast(e.message,true)})}
 function adminPage(){
  if(!db.admin)return '<main><div class="card empty"><h2>Staff only</h2><p>The market\'s admin panel is for '+esc(db.instance)+' staff with the admin role.</p></div></main>';
  if(!AD){api('admin').then(function(r){AD=r;render()},function(e){AD={accounts:[],logs:[],error:e.message};render()});return '<main><div class=note>Loading…</div></main>'}
- return '<main class=ad>'+moneyBanner()+'<div class=adgrid>'+adPress()+adCo()+adCtl()+adEvents()+adHl()
+ return '<main class=ad>'+moneyBanner()+'<div class=adgrid>'+adPress()+adCo()+adCoin()+adCrypto()+adCtl()+adEvents()+adHl()
  +'<details class="card full"'+(S.openAcc!==false?' open':'')+' data-d=acc><summary>Users ('+AD.accounts.length+')</summary><br>'+adAcc()+'</details>'
  +'<details class="card full"'+(S.openLog?' open':'')+' data-d=log><summary>Activity log</summary><br>'+adLog()+'</details></div></main>'}
 function adPress(){return '<div class=card><h3>Press</h3><p class=note>Write and publish posts on the Press page, in Markdown.</p><p><a class="small primary" href="/admin/press">Manage press posts</a></p></div>'}
@@ -970,19 +1053,31 @@ function adCo(){var e=EDIT&&C(EDIT);var sec='<option value="">Sector (optional)<
  +'<div class=row><select id=csec>'+sec+'</select><input id=cdesc maxlength=200 placeholder="Description (optional)"></div>'
  +'<div class=row><input id=cown maxlength=16 placeholder="Link an account: @username (optional)" autocapitalize=off spellcheck=false><label class=f style="margin:0"><span>Logo</span><input id=cl type=file accept="image/png,image/jpeg,image/gif,image/webp"></label></div>'
  +'<div class=note style="margin:2px 0 10px">The linked account is shown as the founder. The gold checkmark is set separately with Verify in this list. The logo is set separately.</div><div class=row><button class=primary data-a=list>List company</button></div></div>'
- +'<div class="card full" style="padding:0;order:-1">'+adFilter('co',db.companies)+'<div style="overflow-x:auto"><table><tr><th>Company</th><th>Price</th><th class=m>Founder</th><th>Status</th><th></th></tr>'
- +(filterRows(db.companies,S.coFilter,function(c){return !!c.verified}).map(function(c){return '<tr><td><span style="display:inline-flex;gap:8px;align-items:center">'+logo(c,'sm')+'<b>'+esc(c.ticker)+'</b> <span class="lbl nm" style="display:inline-flex"><span>'+esc(c.name)+'</span>'+badge(c.verified?'business':'')+'</span></span></td><td>'+fp(c.price)+'</td><td class=m>'+(c.owner?'@'+esc(c.owner.handle):'<span class=lbl>none</span>')+'</td><td>'+(c.verified?'<span class="tag ok">Verified</span> ':'<span class=lbl>Unverified</span> ')+(c.suspended?'<span class="tag brk">Suspended</span>':'')+'</td><td><button class=small data-a=edCo data-id="'+c.id+'">Edit</button> <button class=small data-a=verifyCo data-id="'+c.id+'" data-on="'+(c.verified?'0':'1')+'">'+(c.verified?'Unverify':'Verify')+'</button> <button class=small data-a=suspend data-id="'+c.id+'">'+(c.suspended?'Resume':'Suspend')+'</button> <button class="small danger" data-a=remove data-id="'+c.id+'">Delete</button></td></tr>'}).join('')||'<tr><td colspan=5 class=lbl>No companies</td></tr>')+'</table></div></div>'}
+ +'<div class="card full" style="padding:0;order:-1">'+adFilter('co',db.companies)+'<div style="overflow-x:auto"><table><tr><th>Company / coin</th><th>Price</th><th class=m>Founder / creator</th><th>Status</th><th></th></tr>'
+ +(filterRows(db.companies,S.coFilter,function(c){return !!c.verified}).map(function(c){return '<tr><td><span style="display:inline-flex;gap:8px;align-items:center">'+logo(c,'sm')+'<b>'+esc(c.ticker)+'</b> <span class="lbl nm" style="display:inline-flex"><span>'+esc(c.name)+'</span>'+badge(c.verified?'business':'')+'</span></span></td><td>'+fp(c.price)+'</td><td class=m>'+(c.owner?'@'+esc(c.owner.handle):'<span class=lbl>none</span>')+'</td><td>'+(c.verified?'<span class="tag ok">Verified</span> ':'<span class=lbl>Unverified</span> ')+(isCoin(c)?'<span class=lbl>'+esc(kindOf(c))+'</span> ':'')+(c.delisted?'<span class="tag brk">Delisted</span>':c.suspended?'<span class="tag brk">'+(isCoin(c)?'Frozen':'Suspended')+'</span>':'')+'</td><td><button class=small data-a=edCo data-id="'+c.id+'">Edit</button> <button class=small data-a=verifyCo data-id="'+c.id+'" data-on="'+(c.verified?'0':'1')+'">'+(c.verified?'Unverify':'Verify')+'</button> <button class=small data-a=suspend data-id="'+c.id+'">'+(c.suspended?(isCoin(c)?'Unfreeze':'Resume'):(isCoin(c)?'Freeze':'Suspend'))+'</button> '+(isCoin(c)?'<button class=small data-a=delist data-id="'+c.id+'">'+(c.delisted?'Relist':'Delist')+'</button> ':'')+'<button class="small danger" data-a=remove data-id="'+c.id+'">Delete</button></td></tr>'}).join('')||'<tr><td colspan=5 class=lbl>No companies</td></tr>')+'</table></div></div>'}
+function adCoin(){
+ return '<div class=card><h3>List a coin</h3><div class=row><input id=kn placeholder="Coin name" maxlength=40><input id=kt placeholder="Ticker" maxlength=8><select id=kty><option value=crypto>Crypto</option><option value=memecoin>Memecoin</option></select></div>'
+ +'<div class=row><input id=kp type=number step=any min=0.000001 placeholder="Starting price"><input id=ks type=number min=1000 placeholder="Supply"></div>'
+ +'<div class=row><input id=kd maxlength=200 placeholder="Description (optional)"><input id=ko maxlength=16 placeholder="Creator: @username (optional)" autocapitalize=off spellcheck=false></div>'
+ +'<div class=row><label class=lbl style="flex:0 0 auto;display:flex;gap:6px;align-items:center"><input type=checkbox id=kv checked style="width:auto;min-height:0"> Verified</label><label class=lbl style="flex:0 0 auto;display:flex;gap:6px;align-items:center"><input type=checkbox id=kst style="width:auto;min-height:0"> Stable (pegged to its starting price)</label><label class=f style="margin:0"><span>Logo</span><input id=kl type=file accept="image/png,image/jpeg,image/gif,image/webp"></label></div>'
+ +'<div class=note style="margin:2px 0 10px">Coins trade in fractions to 0.0001 and never go below '+fp((db.crypto||{}).floor||1e-6)+'. Market-wide controls and events move stocks only; use Market controls below to move one coin.</div><div class=row><button class=primary data-a=listCoin>List coin</button></div></div>'}
+function adCrypto(){var k=db.crypto||{};
+ return '<div class=card><h3>Crypto settings</h3><div class=note style="margin-bottom:8px">Memecoin launches by members. The fee is taken from the creator\'s balance and not returned.</div>'
+ +'<div class=row><label class=lbl style="flex:0 0 auto;display:flex;gap:6px;align-items:center"><input type=checkbox id=xon'+(k.launchOn?' checked':'')+' style="width:auto;min-height:0"> Launches open</label></div>'
+ +'<div class=row><label class=f style="margin:0"><span>Launch fee ($)</span><input id=xfee type=number min=0 step=0.01 value="'+(k.fee||0)+'"></label><label class=f style="margin:0"><span>Creator allocation (%)</span><input id=xpct type=number min=0 max=20 step=0.1 value="'+(k.creatorPct||0)+'"></label></div>'
+ +'<div class=row><label class=f style="margin:0"><span>Launches per user per day</span><input id=xday type=number min=0 max=50 step=1 value="'+(k.perDay||0)+'"></label><label class=f style="margin:0"><span>Starting market cap ($)</span><input id=xcap type=number min=10000 step=1 value="'+(k.startCap||0)+'"></label></div>'
+ +'<div class=row><button class=primary data-a=saveCrypto>Save settings</button></div></div>'}
 function editForm(c){return '<div class="card full" style="border-color:var(--accent);order:-2"><h3>Editing '+esc(c.ticker)+'</h3>'
  +'<div class=row><label class=f><span>Company name</span><input id=en maxlength=80 value="'+esc(c.name)+'"></label><label class=f><span>Ticker</span><input id=et maxlength=6 value="'+esc(c.ticker)+'"></label><label class=f><span>Shares outstanding</span><input id=es type=number min=1 value="'+c.shares+'"></label></div>'
  +'<div class=row style="align-items:flex-end"><label class=f style="margin:0"><span>Linked account <i>blank unlinks it</i></span><input id=eown maxlength=16 placeholder="@username" autocapitalize=off spellcheck=false value="'+(c.owner?'@'+esc(c.owner.handle):'')+'"></label></div><br>'
  +'<div class=row style="align-items:center">'+logo(c,'lg')+'<label class=f style="flex:2 1 200px;margin:0"><span>Logo</span><input id=el type=file accept="image/png,image/jpeg,image/gif,image/webp"></label></div><br>'
  +'<div class=row><button class=primary data-a=saveEdit>Save changes</button><button data-a=cancelEdit>Cancel</button><button data-a=clearLogo data-id="'+c.id+'">Remove logo</button></div></div>'}
-function opts(){return db.companies.map(function(c){return '<option value="'+c.id+'">'+esc(c.ticker)+' · '+fp(c.price)+'</option>'}).join('')}
+function opts(){return db.companies.map(function(c){return '<option value="'+c.id+'">'+esc(c.ticker)+(isCoin(c)?' (coin)':'')+' · '+fp(c.price)+'</option>'}).join('')}
 function adCtl(){var o=opts();
  return '<div class=card><h3>Market controls</h3>'
- +'<div class=row><input id=mp type=number min=0 step=0.1 placeholder="% for whole market"><button data-a=mkt data-sign=-1>Crash all</button><button class=primary data-a=mkt data-sign=1>Boost all</button></div>'
+ +'<div class=row><input id=mp type=number min=0 step=0.1 placeholder="% for whole market"><button data-a=mkt data-sign=-1>Crash all stocks</button><button class=primary data-a=mkt data-sign=1>Boost all stocks</button></div>'
  +'<div class=row><select id=cg>'+o+'</select><input id=cgp type=number min=0 step=0.1 placeholder="%"><button data-a=coPct data-dir=-1>Crash</button><button class=primary data-a=coPct data-dir=1>Boost</button></div>'
- +'<div class=row><select id=sg>'+o+'</select><input id=sp type=number min=100 step=0.01 placeholder="Set exact price"><button data-a=setExact>Set price</button></div>'
+ +'<div class=row><select id=sg>'+o+'</select><input id=sp type=number min=0 step=any placeholder="Set exact price"><button data-a=setExact>Set price</button></div>'
  +'<div class=row><select id=ag>'+o+'</select><input id=ad type=number step=0.01 placeholder="± amount"><button data-a=adjust>Adjust</button></div></div>'}
 function adEvents(){var ev=db.events||[];
  return '<div class=card><h3>Events</h3>'
@@ -1020,6 +1115,9 @@ var ADMIN={
   readFile($('#el')).then(function(logo){return act('edit',{id:c.id,name:n,ticker:T,shares:s,logo:logo,owner:V('#eown').trim()}).then(function(){EDIT=null;render()})},function(e){toast(e.message,true)})},
  clearLogo:function(id){act('clearLogo',{id:id})},
  suspend:function(id){act('suspend',{id:id})},
+ delist:function(id){var c=C(id);act('delistCoin',{id:id},c&&c.delisted?null:'Delist '+(c?c.ticker:'this coin')+'? It leaves the lists and trading stops. Holdings stay on record.')},
+ listCoin:function(){var name=V('#kn').trim(),tk=V('#kt').trim().toUpperCase(),price=+V('#kp'),sup=+V('#ks');if(!name||!tk||!(price>0)||!(sup>0))return toast('Enter name, ticker, price and supply',true);if(CT(tk))return toast('Ticker already listed',true);readFile($('#kl')).then(function(logo){return act('listCoin',{name:name,ticker:tk,type:V('#kty'),price:price,supply:sup,description:V('#kd'),owner:V('#ko').trim(),verified:$('#kv').checked,stable:$('#kst').checked,logo:logo})},function(e){toast(e.message,true)})},
+ saveCrypto:function(){act('cryptoSettings',{launchOn:$('#xon').checked,fee:+V('#xfee'),creatorPct:+V('#xpct'),perDay:+V('#xday'),startCap:+V('#xcap')})},
  verifyCo:function(id,el){var on=el.getAttribute('data-on')==='1';act('verifyCompany',{id:id,on:on},on?null:'Remove the gold checkmark from this company?')},
  verifyUser:function(id,el){var on=el.getAttribute('data-on')==='1';act('verifyUser',{id:id,on:on},on?null:'Remove this account\'s checkmark on the exchange?')},
  filterco:function(_,el){S.coFilter=el.getAttribute('data-filter')||'';render()},
@@ -1030,7 +1128,7 @@ var ADMIN={
  setExact:function(){var p=+V('#sp');if(!V('#sg'))return toast('No company',true);if(!(p>0))return toast('Enter a price',true);act('setPrice',{id:V('#sg'),price:p})},
  adjust:function(){var a=+V('#ad');if(!V('#ag'))return toast('No company',true);if(!a)return toast('Enter an amount',true);act('adjust',{id:V('#ag'),amount:a})},
  evMarket:function(_,el){var sign=+el.getAttribute('data-sign'),p=+V('#em');if(!(p>0))return toast('Enter a percentage',true);act('eventMarket',{pct:p,sign:sign},(sign<0?'Market crash':'Market boost')+' of '+p+'% on all listed companies?')},
- evRandom:function(){var p=+V('#er'),n=+V('#rc'),L=db.companies.filter(function(c){return !c.suspended});if(!(p>0))return toast('Enter a percentage',true);if(!(n>0)||!L.length)return toast('Enter how many companies, and make sure some are listed',true);var k=Math.min(n,L.length);act('randomDrop',{pct:p,count:n},'Drop '+k+' random compan'+(k>1?'ies':'y')+' by '+p+'%?')},
+ evRandom:function(){var p=+V('#er'),n=+V('#rc'),L=STK().filter(function(c){return !c.suspended});if(!(p>0))return toast('Enter a percentage',true);if(!(n>0)||!L.length)return toast('Enter how many companies, and make sure some are listed',true);var k=Math.min(n,L.length);act('randomDrop',{pct:p,count:n},'Drop '+k+' random compan'+(k>1?'ies':'y')+' by '+p+'%?')},
  runTax:function(){var r=+V('#tr');if(!(r>0&&r<100))return toast('Enter a tax rate between 0 and 100',true);act('tax',{rate:r},'Tax '+r+'% of every account\'s holdings and send it to the market gap?')},
  runScandal:function(){act('scandal',{},'Political Scandal: every investor pulls out half of their holdings into Money?')},
  pubHl:function(){var text=V('#ht').trim();if(!text)return toast('Enter a headline',true);act('headline',{text:text,cat:V('#hc'),ticker:V('#hk'),breaking:$('#hb').checked})},
@@ -1040,9 +1138,9 @@ var ADMIN={
 
 /* ---------- ROUTER ---------- */
 var BACK='<svg viewBox="0 0 24 24"><path d="M7.414 13l5.043 5.04-1.414 1.42L3.586 12l7.457-7.46 1.414 1.42L7.414 11H21v2H7.414z"/></svg>';
-function tabs(){return [['dash','Overview'],['list','Markets']].concat(db.me?[['acct','Portfolio']]:[]).concat(db.admin?[['admin','Admin']]:[])}
+function tabs(){return [['dash','Overview'],['list','Markets'],['crypto','Crypto']].concat(db.me?[['acct','Portfolio']]:[]).concat(db.admin?[['admin','Admin']]:[])}
 function bseNav(){
- var P=S.page,L=[['list','Listings',P==='list'||P==='co'||P==='new'||P==='edit'],['acct','Trading',P==='acct'],['dash','Market Data',P==='dash']];
+ var P=S.page,cc=P==='co'&&isCoin(C(S.cid)),L=[['list','Listings',P==='list'||(P==='co'&&!cc)||P==='new'||P==='edit'],['crypto','Crypto',P==='crypto'||P==='launch'||cc],['acct','Trading',P==='acct'],['dash','Market Data',P==='dash']];
  var h=L.map(function(t){return '<a href="'+pathOf(t[0])+'" data-go="'+t[0]+'" class="'+(t[2]?'on':'')+'">'+t[1]+'</a>'}).join('');
  h+='<a href="/developers">Developers</a>';
  return h;
@@ -1061,15 +1159,15 @@ function siteHead(){
 
 function render(){
  var co=(S.page==='co'||S.page==='edit')&&C(S.cid);
- var title=S.page==='co'&&co?co.ticker:S.page==='new'?'List a company':S.page==='edit'&&co?'Edit '+co.ticker:BSE_SHORT;
+ var title=S.page==='co'&&co?co.ticker:S.page==='new'?'List a company':S.page==='launch'?'Launch a memecoin':S.page==='edit'&&co?'Edit '+co.ticker:BSE_SHORT;
  var sub=S.page==='co'&&co?esc(co.name):db.me&&db.me.cash!=null?coin+fmt(db.me.cash)+' in Money':BSE_NAME;
- var back=S.page==='co'||S.page==='new'||S.page==='edit'||(!framed&&SITE!=='bse');
- var hideBar=SITE==='bse'&&(S.page==='home'||S.page==='dash'||S.page==='list'||S.page==='acct'||S.page==='admin');
+ var back=S.page==='co'||S.page==='new'||S.page==='launch'||S.page==='edit'||(!framed&&SITE!=='bse');
+ var hideBar=SITE==='bse'&&(S.page==='home'||S.page==='dash'||S.page==='list'||S.page==='crypto'||S.page==='acct'||S.page==='admin');
  var inLogo=SITE!=='bse'?'<a class="wordmark inapp" href="'+pathOf('dash')+'" data-go="dash" aria-label="'+esc(BSE_SHORT)+'">'+logoImgs()+'</a>':'';
  var heading=title===BSE_SHORT?'':'<h1>'+esc(title)+'</h1>';
- var bar=hideBar?'':'<div class=bar>'+(back?'<button class=iconbtn data-back aria-label="Back">'+BACK+'</button>':'')+inLogo+'<div class=grow>'+heading+'<div class=sub>'+sub+'</div></div>'+(db.me&&db.me.canList&&S.page!=='new'&&S.page!=='edit'?'<button class="small primary" data-go="new" style="flex:0 0 auto">List a company</button>':'')+'</div>';
- var nav=hideBar||S.page==='new'||S.page==='edit'||SITE==='bse'?'':'<nav class=tabs>'+tabs().map(function(t){return '<a href="'+pathOf(t[0])+'" data-go="'+t[0]+'" class="'+(S.page===t[0]||(t[0]==='list'&&S.page==='co')?'on':'')+'">'+t[1]+'</a>'}).join('')+'</nav>';
- var body={home:home,dash:dash,list:list,co:coPage,acct:acct,admin:adminPage,new:function(){return companyForm(null)},edit:function(){return co?companyForm(co):coPage()}}[S.page]();
+ var bar=hideBar?'':'<div class=bar>'+(back?'<button class=iconbtn data-back aria-label="Back">'+BACK+'</button>':'')+inLogo+'<div class=grow>'+heading+'<div class=sub>'+sub+'</div></div>'+(db.me&&db.me.canList&&S.page!=='new'&&S.page!=='edit'&&S.page!=='launch'?'<button class="small primary" data-go="new" style="flex:0 0 auto">List a company</button>':'')+'</div>';
+ var nav=hideBar||S.page==='new'||S.page==='launch'||S.page==='edit'||SITE==='bse'?'':'<nav class=tabs>'+tabs().map(function(t){return '<a href="'+pathOf(t[0])+'" data-go="'+t[0]+'" class="'+(S.page===t[0]||(t[0]==='list'&&S.page==='co')?'on':'')+'">'+t[1]+'</a>'}).join('')+'</nav>';
+ var body={home:home,dash:dash,list:list,crypto:cryptoPage,launch:launchPage,co:coPage,acct:acct,admin:adminPage,new:function(){return companyForm(null)},edit:function(){return co?companyForm(co):coPage()}}[S.page]();
  var y=window.scrollY,old=$('.bar'),hid=!!(old&&old.hidden),f=document.activeElement&&document.activeElement.id,sel=f&&document.activeElement.selectionStart;
  var keep=$('.tape');
  $('#app').innerHTML=siteHead()+(S.page==='home'?homeNotice():'')+(keep?'<div id=tape-slot></div>':tape())+(S.page==='home'?homeNote():'')+bar+nav+body+siteFoot()+dockNav();
@@ -1080,36 +1178,40 @@ function render(){
  if(hid&&$('.bar'))$('.bar').hidden=true;
  if(f&&$('#'+f)){var el=$('#'+f);el.focus();try{if(sel!=null)el.setSelectionRange(sel,sel)}catch(e){}}
  window.scrollTo(0,y);
- updTicket();formPreview();
+ updTicket();formPreview();launchPreview();
  document.title=S.page==='co'&&co?co.ticker+' · '+co.name+' · '+BSE_SHORT:(SITE==='bse'?(S.page==='home'?BSE_SHORT+' | '+BSE_NAME:BSE_NAME):BSE_SHORT+' · '+db.instance);
 }
 
 document.addEventListener('click',function(e){
  if(!e.target.closest('.hsearch')){var sg=$('#qsug');if(sg)sg.className='';}
- var t=e.target.closest('[data-export],[data-go],[data-ir],[data-range],[data-side],[data-step],[data-preset],[data-a],[data-back],[data-client],[data-accept],[data-sort],[data-sector],#tk-go,#f-go');if(!t)return;
+ var t=e.target.closest('[data-export],[data-go],[data-ir],[data-range],[data-side],[data-step],[data-preset],[data-a],[data-back],[data-client],[data-accept],[data-sort],[data-sector],[data-ctype],#tk-go,#f-go,#l-go');if(!t)return;
  if(t.hasAttribute('data-client')){e.preventDefault();client(t.getAttribute('data-client'));return}
  if(t.hasAttribute('data-go')){e.preventDefault();go(t.getAttribute('data-go'),t.getAttribute('data-id')||undefined);return}
- if(t.hasAttribute('data-back')){e.preventDefault();if(!framed&&S.page==='dash'){go('home');return}var c=C(S.cid);if(S.page==='edit'&&c)go('co',c.id);else if(S.page==='co'||S.page==='new'||S.page==='edit')go(Q.get('from')||'list');else client('/home');return}
+ if(t.hasAttribute('data-back')){e.preventDefault();if(!framed&&S.page==='dash'){go('home');return}var c=C(S.cid);if(S.page==='edit'&&c)go('co',c.id);else if(S.page==='launch')go('crypto');else if(S.page==='co'||S.page==='new'||S.page==='edit')go(Q.get('from')||(isCoin(c)?'crypto':'list'));else client('/home');return}
  if(t.hasAttribute('data-ir')){S.ir=+t.getAttribute('data-ir');render();return}
  if(t.hasAttribute('data-sort')){var k=t.getAttribute('data-sort');if(S.sort===k)S.dir=-S.dir;else{S.sort=k;S.dir=k==='name'?1:-1}render();return}
+ if(t.hasAttribute('data-ctype')){S.ctype=t.getAttribute('data-ctype')||'';history.replaceState(null,'',(SITE==='bse'?'/crypto':location.pathname)+(SITE==='bse'&&S.ctype?'?type='+S.ctype:''));render();return}
  if(t.hasAttribute('data-sector')){S.sector=t.getAttribute('data-sector')||'';render();return}
  if(t.hasAttribute('data-export')){e.preventDefault();exportImage(t);return}
  if(t.hasAttribute('data-range')){S.range=+t.getAttribute('data-range');render();return}
  if(t.hasAttribute('data-side')){S.side=t.getAttribute('data-side');render();return}
  if(t.hasAttribute('data-accept')){t.disabled=true;api('accept',{}).then(function(st){db=st;render()},function(er){toast(er.message,true);t.disabled=false});return}
- if(t.hasAttribute('data-step')){var i=$('#qty');i.value=Math.max(0,Math.floor(+i.value||0)+(+t.getAttribute('data-step')));updTicket();return}
- if(t.hasAttribute('data-preset')){var c2=C(S.cid);if(!c2)return;$('#qty').value=Math.floor(maxQty(c2)*(+t.getAttribute('data-preset'))/100)||'';updTicket();return}
+ if(t.hasAttribute('data-step')){var i=$('#qty'),c3=C(S.cid),st=+t.getAttribute('data-step');if(isCoin(c3)){var cur=+i.value||0,stp=cur>=100?10:cur>=10?1:cur>=1?0.1:0.01;i.value=Math.max(0,Math.round((cur+st*stp)*1e4)/1e4)||''}else i.value=Math.max(0,Math.floor(+i.value||0)+st);updTicket();return}
+ if(t.hasAttribute('data-preset')){var c2=C(S.cid);if(!c2)return;var pr=+t.getAttribute('data-preset'),mq=maxQty(c2);$('#qty').value=(isCoin(c2)?q4(mq*pr/100):Math.floor(mq*pr/100))||'';updTicket();return}
  if(t.id==='tk-go'){trade();return}
  if(t.id==='f-go'){submitCompany();return}
+ if(t.id==='l-go'){submitLaunch();return}
  var f=ADMIN[t.getAttribute('data-a')];if(f)f(t.getAttribute('data-id'),t);
 });
 document.addEventListener('input',function(e){
  if(e.target.id==='qty')updTicket();
+ if(e.target.id==='findc'){S.find=e.target.value;var rc=$('#rowsc');if(rc)rc.innerHTML=rowsOf(filteredCompanies(true),true)}
  if(e.target.id==='find'){S.find=e.target.value;var r=$('#rows');if(r)r.innerHTML=rowsOf(filteredCompanies())}
  if(e.target.id==='qtop'){S.qtop=e.target.value;showSuggest(e.target.value)}
  if(/^f-/.test(e.target.id))formPreview();
+ if(/^l-/.test(e.target.id))launchPreview();
 });
-document.addEventListener('change',function(e){if(e.target.id==='f-sector')formPreview();if(e.target.id==='f-logo')previewLogo()});
+document.addEventListener('change',function(e){if(e.target.id==='f-sector')formPreview();if(e.target.id==='f-logo')previewLogo();if(e.target.id==='l-logo')previewCoinLogo()});
 // a picture that won't load falls back to the ticker
 document.addEventListener('error',function(e){var t=e.target;if(t&&t.tagName==='IMG'&&t.classList.contains('logo-img')&&t.getAttribute('data-tk')){var m=document.createElement('span');m.className=t.className.replace(/\bround\b/,'');m.textContent=t.getAttribute('data-tk');t.replaceWith(m)}},true);
 document.addEventListener('toggle',function(e){var d=e.target;if(d.getAttribute&&d.getAttribute('data-d')==='acc')S.openAcc=d.open;if(d.getAttribute&&d.getAttribute('data-d')==='log')S.openLog=d.open},true);
@@ -1119,7 +1221,7 @@ document.addEventListener('keydown',function(e){
   e.preventDefault();
   var q=e.target.value.trim();S.find=q;S.qtop=q;
   var hits=db.companies.filter(function(c){var x=q.toLowerCase();return c.ticker.toLowerCase().indexOf(x)>=0||c.name.toLowerCase().indexOf(x)>=0});
-  if(hits.length===1) go('co',hits[0].id); else go('list');
+  if(hits.length===1) go('co',hits[0].id); else go(hits.length&&hits.every(isCoin)?'crypto':'list');
  }
 });
 render();
@@ -1136,6 +1238,7 @@ setInterval(function(){
   if(S.page==='dash'||S.page==='acct')render();
   else if(S.page==='home'){var hr=$('#hm-rows');if(hr)hr.innerHTML=homeRows();refreshTape()}
   else if(S.page==='list'){var r=$('#rows');if(r)r.innerHTML=rowsOf(filteredCompanies());else render();refreshTape()}
+  else if(S.page==='crypto'){var rcx=$('#rowsc');if(rcx)rcx.innerHTML=rowsOf(filteredCompanies(true),true);refreshTape()}
   else if(S.page==='co'){updateLive();refreshTape()}
  },function(){busy=false});
 },2000);
