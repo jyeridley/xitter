@@ -40,6 +40,7 @@ import { ImageError, companyImage, imageFrom, storeAccountPhoto, removeStoredPho
 import { changeUsername } from "./account-settings";
 import { hit, limitedResponse } from "./ratelimit";
 import { DevError, connectedApps, connectedAppsHtml, devRoute, revokeFromAccount, type Deps as DevDeps, type TradeResult } from "./markets-dev";
+import { pressRoute } from "./markets-press";
 import { NAME_MAX, feature, hasBlockedPhrase, settings } from "./settings";
 import { MONEY_ICON } from "./tidy";
 
@@ -1265,7 +1266,7 @@ async function accountMe(viewer: Viewer): Promise<{ name: string; avatar: string
 		where u.id = ${viewer.id}::bigint`;
 	return { name: u?.name ?? viewer.screen_name, avatar: pfpOf(u?.avatar_url), sq: squareBadge(u?.badge) };
 }
-async function bsePage(title: string, main: string, opts: { status?: number; csrf?: string; description?: string; wide?: boolean; viewer?: Viewer; extraCss?: string; robots?: string; referrer?: string; headers?: Record<string, string> } = {}): Promise<Response> {
+async function bsePage(title: string, main: string, opts: { status?: number; csrf?: string; description?: string; wide?: boolean; viewer?: Viewer; extraCss?: string; robots?: string; referrer?: string; headers?: Record<string, string>; page?: string; canonical?: string; image?: string; ogType?: string; extraHead?: string; siteFooter?: boolean } = {}): Promise<Response> {
 	const tape = await marketTape();
 	const me = opts.viewer ? await accountMe(opts.viewer) : null;
 	const chip = me
@@ -1274,18 +1275,37 @@ async function bsePage(title: string, main: string, opts: { status?: number; csr
 <a href="/account">Account settings</a>
 <a href="/portfolio">Portfolio</a>
 <a href="/developers">Developers</a>
-${isAdmin(opts.viewer) ? `<a href="/admin">Admin</a>` : ""}
+${isAdmin(opts.viewer) ? `<a href="/admin">Admin</a><a href="/admin/press">Press posts</a>` : ""}
 <a href="/logout">Log out</a>
 </div></details>`
 		: (opts.csrf ? "" : `<a class="signin" href="/login">Sign in</a>`);
+	const desc = opts.description ?? `Your ${BSE_NAME} account.`;
+	const ogType = opts.ogType ?? "website";
+	const og = opts.canonical || opts.image
+		? `${opts.canonical ? `<link rel="canonical" href="${esc(opts.canonical)}">` : ""}
+<meta property="og:title" content="${esc(title)}">
+<meta property="og:description" content="${esc(desc)}">
+<meta property="og:type" content="${esc(ogType)}">
+${opts.canonical ? `<meta property="og:url" content="${esc(opts.canonical)}">` : ""}
+<meta property="og:site_name" content="${esc(BSE_NAME)}">
+${opts.image ? `<meta property="og:image" content="${esc(opts.image)}">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="${esc(opts.image)}">` : ""}
+<meta name="twitter:title" content="${esc(title)}">
+<meta name="twitter:description" content="${esc(desc)}">`
+		: "";
 	const html = `<!DOCTYPE html>
-<html lang="en" data-theme="light" data-site="bse"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<html lang="en" data-theme="light" data-site="bse"${opts.page ? ` data-page="${esc(opts.page)}"` : ""}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>${esc(title)}</title>
 ${BSE_ICONS}
 <meta name="theme-color" content="#ffffff">
-<meta name="description" content="${esc(opts.description ?? `Your ${BSE_NAME} account.`)}">
+<meta name="description" content="${esc(desc)}">
+${og}
 ${opts.robots ? `<meta name="robots" content="${esc(opts.robots)}">` : ""}
 ${opts.referrer ? `<meta name="referrer" content="${esc(opts.referrer)}">` : ""}
+${opts.extraHead ?? ""}
 <style>${LOGIN_CSS}${opts.wide ? DEV_CSS : ""}${opts.extraCss ?? ""}</style></head>
 <body>
 <header class="bsehead"><a class="wordmark" href="/" aria-label="${esc(BSE_SHORT)}">${BSE_WORDMARK}<span class="bname">${esc(BSE_NAME)}</span></a>${AUTH_NAV}<div class="grow"></div>${chip}</header>
@@ -1293,7 +1313,7 @@ ${tape}
 <div class="wrap${opts.wide ? " wide" : ""}"><main class="card${opts.wide ? " wide" : ""}">
 ${main}
 </main></div>
-<p class="fine"><a href="/">${esc(BSE_NAME)}</a> · © 2026 Bloxburg Stock Exchange. Independent community project. Not affiliated with Roblox, Welcome to Bloxburg or the NYSE.</p>
+<p class="fine"><a href="/">${esc(BSE_NAME)}</a> · <a href="/press">Press</a> · <a href="/developers">Developers</a> · © 2026 Bloxburg Stock Exchange. Independent community project. Not affiliated with Roblox, Welcome to Bloxburg or the NYSE.</p>
 </body></html>`;
 	const headers = new Headers({ "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
 	if (opts.referrer) headers.set("referrer-policy", opts.referrer);
@@ -1998,6 +2018,16 @@ export async function bseSite(req: Request, opts: { ip: string }): Promise<Respo
 	if (p === "/auth" || p === "/auth/" || p === "/auth/callback" || p === "/auth/callback/") return bseAuthCallback(req);
 	if (p === "/logout") return bseLogout(url.searchParams.get("next") ?? "/");
 	if (p === "/account/apps/revoke") return viewer && req.method === "POST" ? revokeFromAccount(req, viewer, devDeps(opts.ip, viewer)) : Response.redirect(`/login?next=${encodeURIComponent("/account")}`, 302);
+	const press = await pressRoute(req, p, viewer, {
+		page: bsePage,
+		isAdmin,
+		log,
+		png,
+		logoMark: bseLogoMark,
+		esc,
+		csrfOk: (r, v, token) => isOwnOrigin(r.headers.get("origin")) && r.headers.get("origin") === requestOrigin(r) && sameCsrf(token, v.csrf),
+	});
+	if (press) return press;
 	const dev = await devRoute(req, p, viewer, devDeps(opts.ip, viewer));
 	if (dev) return dev;
 	if (p === MARKETS_PATH || p.startsWith(`${MARKETS_PATH}/`)) {

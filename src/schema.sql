@@ -2185,3 +2185,24 @@ do $$ begin
 			check (bse_verified_type is null or bse_verified_type in ('blue', 'business', 'government', 'government_individual'));
 	end if;
 end $$;
+
+-- BSE Press: staff-written posts, listed at /press and read at /press/{slug}
+create table if not exists market_press_posts (
+	id bigint primary key,
+	slug text not null unique,
+	title text not null,
+	excerpt text not null default '',
+	body text not null default '',
+	author_name text not null default 'BSE',
+	author_id bigint references users (id) on delete set null,
+	cover_url text,
+	published boolean not null default false,
+	published_at timestamptz,
+	created_at timestamptz not null default now(),
+	updated_at timestamptz not null default now(),
+	constraint market_press_posts_slug_ok check (slug ~ '^[a-z0-9]+(-[a-z0-9]+)*$' and char_length(slug) between 2 and 80),
+	constraint market_press_posts_title_len check (char_length(title) between 1 and 120),
+	constraint market_press_posts_excerpt_len check (char_length(excerpt) <= 400),
+	constraint market_press_posts_author_len check (char_length(author_name) between 1 and 80)
+);
+create index if not exists market_press_posts_pub on market_press_posts (published, published_at desc);

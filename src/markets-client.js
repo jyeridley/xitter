@@ -736,7 +736,7 @@ function showSuggest(q){
 function siteFoot(){
  var note=checkNote();
  if(SITE!=='bse')return note;
- var links='<a href="/" data-go="home">Home</a><a href="/markets" data-go="list">Listings</a><a href="/overview" data-go="dash">Market Data</a>'
+ var links='<a href="/" data-go="home">Home</a><a href="/markets" data-go="list">Listings</a><a href="/overview" data-go="dash">Market Data</a><a href="/press">Press</a><a href="/developers">Developers</a>'
   +(db.me?'<a href="/portfolio" data-go="acct">Portfolio</a>':'<a href="'+esc(signInHref())+'">Sign in</a>')
   +(db.me&&db.me.canList?'<a href="/new" data-go="new">List a company</a>':'');
  return '<footer class=bsefoot><a class="wordmark brand" href="/" data-go="home" aria-label="'+esc(BSE_SHORT)+'">'+logoImgs()+'</a><div class=flinks>'+links+'</div>'+note+'<div class=fine><span>© 2026 Bloxburg Stock Exchange · BloxburgStockExchange.Org</span><span>Independent community project. Not affiliated with Roblox, Welcome to Bloxburg or the NYSE.</span></div></footer>';
@@ -960,9 +960,10 @@ function act(action,body,ask){if(ask&&!confirm(ask))return Promise.resolve();
 function adminPage(){
  if(!db.admin)return '<main><div class="card empty"><h2>Staff only</h2><p>The market\'s admin panel is for '+esc(db.instance)+' staff with the admin role.</p></div></main>';
  if(!AD){api('admin').then(function(r){AD=r;render()},function(e){AD={accounts:[],logs:[],error:e.message};render()});return '<main><div class=note>Loading…</div></main>'}
- return '<main class=ad>'+moneyBanner()+'<div class=adgrid>'+adCo()+adCtl()+adEvents()+adHl()
+ return '<main class=ad>'+moneyBanner()+'<div class=adgrid>'+adPress()+adCo()+adCtl()+adEvents()+adHl()
  +'<details class="card full"'+(S.openAcc!==false?' open':'')+' data-d=acc><summary>Users ('+AD.accounts.length+')</summary><br>'+adAcc()+'</details>'
  +'<details class="card full"'+(S.openLog?' open':'')+' data-d=log><summary>Activity log</summary><br>'+adLog()+'</details></div></main>'}
+function adPress(){return '<div class=card><h3>Press</h3><p class=note>Write and publish posts on the Press page, in Markdown.</p><p><a class="small primary" href="/admin/press">Manage press posts</a></p></div>'}
 function adCo(){var e=EDIT&&C(EDIT);var sec='<option value="">Sector (optional)</option>'+(db.sectors||[]).map(function(s){return '<option>'+esc(s)+'</option>'}).join('');
  return (e?editForm(e):'')+'<div class=card><h3>List a company</h3><div class=row>'
  +'<input id=cn placeholder="Company name" maxlength=80><input id=ct placeholder="Ticker" maxlength=6><input id=cp type=number step=0.01 min=100 placeholder="Initial price"><input id=cs type=number min=1 placeholder="Shares outstanding"></div>'
@@ -1051,7 +1052,7 @@ function siteHead(){
  var me=db.me;
  var nav=bseNav();
  var account=me
-  ? '<a class=bal href="/portfolio" data-go="acct" title="Money balance">'+coin+'<span class=num>'+fmt(me.cash)+'</span></a><details class=acct><summary>'+(me.avatar?'<img src="'+esc(me.avatar)+'" alt=""'+(me.sq?' class=sq':'')+'>':'')+'<span>'+esc(me.name)+'</span></summary><div class=acctm role="menu"><div class=lbl>'+who(me)+'</div><a href="/account">Account settings</a><a href="/portfolio" data-go="acct">Portfolio</a><a href="/developers">Developers</a>'+(db.admin?'<a href="/admin" data-go=admin>Admin</a>':'')+'<a href="/logout">Log out</a></div></details>'
+  ? '<a class=bal href="/portfolio" data-go="acct" title="Money balance">'+coin+'<span class=num>'+fmt(me.cash)+'</span></a><details class=acct><summary>'+(me.avatar?'<img src="'+esc(me.avatar)+'" alt=""'+(me.sq?' class=sq':'')+'>':'')+'<span>'+esc(me.name)+'</span></summary><div class=acctm role="menu"><div class=lbl>'+who(me)+'</div><a href="/account">Account settings</a><a href="/portfolio" data-go="acct">Portfolio</a><a href="/developers">Developers</a>'+(db.admin?'<a href="/admin" data-go=admin>Admin</a><a href="/admin/press">Press posts</a>':'')+'<a href="/logout">Log out</a></div></details>'
   : '<a class="small primary" href="'+esc(signInHref())+'">Sign in</a>';
  return '<header class=bsehead><a class=wordmark href="/" data-go="home" aria-label="'+esc(BSE_SHORT)+'">'+logoImgs()+'<span class=bname>'+esc(BSE_NAME)+'</span></a><nav class=hnav aria-label="Primary">'+nav+'</nav><div class=grow></div>'
   +'<div class=hsearch>'+SEARCH_ICO+'<input id=qtop type=search placeholder="Search tickers" value="'+esc(S.qtop||'')+'" autocomplete=off aria-label="Search tickers"><div id=qsug role="listbox" aria-label="Matching companies"></div></div>'
