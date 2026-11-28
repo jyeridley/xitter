@@ -1071,17 +1071,21 @@ function sparkline(hist: [number, number][], up: boolean): string {
 	return `<svg class="spark" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true"><polyline fill="none" stroke="${up ? "#118a4e" : "#c62828"}" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" points="${d}"/></svg>`;
 }
 async function marketTape(): Promise<string> {
-	const rows = (await shared()).companies.filter((c) => !c.suspended).sort((a, b) => b.price * b.shares - a.price * a.shares).slice(0, 10);
+	const rows = (await shared()).companies.filter((c) => !c.suspended).sort((a, b) => b.price * b.shares - a.price * a.shares);
 	if (!rows.length) return "";
 	const chips = rows
 		.map((c) => {
 			const ch = pct(c.price, c.prevClose);
 			const up = ch >= 0;
-			return `<a class="chip" href="/c/${esc(c.ticker)}"><span class="nm">${esc(c.name)}</span><span>${esc(c.ticker)}</span><span class="mono">${esc(fmtP(c.price))}</span><span class="${up ? "u" : "d"}">${up ? "▲" : "▼"} ${Math.abs(ch).toFixed(2)}%</span></a>`;
+			return `<a class="chip" href="/c/${esc(c.ticker)}" data-id="${esc(c.id)}"><span class="nm">${esc(c.name)}</span><span>${esc(c.ticker)}</span><span class="mono">${esc(fmtP(c.price))}</span><span class="${up ? "u" : "d"}">${up ? "▲" : "▼"} ${Math.abs(ch).toFixed(2)}%</span></a>`;
 		})
 		.join("");
-	return `<div class="tape" aria-label="Live market prices"><div class="tick-row"><div class="tick-mkt">BSE<svg viewBox="0 0 12 8" aria-hidden="true"><path d="M1 2l5 5 5-5"/></svg></div><div class="lane"><div class="track">${chips}${chips}</div></div></div></div>`;
+	// two identical .set halves so translate3d(-50%) is an exact loop; the boot script
+	// repeats a short list until it fills the lane, then sets a constant px/s duration
+	return `<div class="tape" aria-label="Live market prices"><div class="tick-row"><div class="tick-mkt">BSE<svg viewBox="0 0 12 8" aria-hidden="true"><path d="M1 2l5 5 5-5"/></svg></div><div class="lane"><div class="track"><div class="set">${chips}</div><div class="set" aria-hidden="true">${chips}</div></div></div></div></div>${TAPE_BOOT}`;
 }
+const TAPE_PX_S = 50;
+const TAPE_BOOT = `<script>(function(){var unitHtml;function go(){var t=document.querySelector(".tape");if(!t)return;if(window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches)return;var lane=t.querySelector(".lane"),track=t.querySelector(".track"),sets=track&&track.querySelectorAll(".set");if(!lane||!track||!sets||sets.length<2)return;var a=sets[0],b=sets[1],g=0;if(!unitHtml)unitHtml=a.innerHTML;var progress=0,cs=getComputedStyle(track);if(cs.transform&&cs.transform!=="none"&&track.scrollWidth){var m=new DOMMatrix(cs.transform),half=track.scrollWidth/2;if(half>0){progress=(-m.m41)/half;progress=progress-Math.floor(progress)}}while(a.getBoundingClientRect().width<lane.clientWidth&&unitHtml&&g++<20)a.insertAdjacentHTML("beforeend",unitHtml);b.innerHTML=a.innerHTML;var w=a.getBoundingClientRect().width;if(w<=0)return;var dur=Math.max(w/${TAPE_PX_S},1);track.style.setProperty("--tick-s",dur+"s");track.style.animationDelay=(-progress*dur)+"s";track.style.animationName="none";track.offsetWidth;track.style.animationName=""}go();if(document.fonts&&document.fonts.ready)document.fonts.ready.then(go)})();</script>`;
 
 const LOGIN_CSRF_COOKIE = `${SECURE ? "__Host-" : ""}bse_login`;
 function loginCsrfCookie(token: string): string {
@@ -1149,20 +1153,22 @@ a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid var(-
 .conn{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:8px 0 14px;padding-bottom:14px;border-bottom:1px solid var(--line)}
 .conn:last-child{border-bottom:0;padding-bottom:0}
 .tape{padding:24px 32px 8px;background:#fff;overflow:hidden}
-.tick-row{display:flex;gap:16px;align-items:stretch;max-width:1240px;margin:0 auto}
+.tape .tick-row{display:flex;gap:16px;align-items:stretch;max-width:1240px;margin:0 auto}
 .tick-mkt{flex:none;width:140px;background:#000;color:#fff;font:600 1.05rem var(--sans);padding:0 20px;display:flex;align-items:center;justify-content:space-between;box-shadow:0 6px 14px -6px rgba(0,0,0,.45)}
 .tick-mkt svg{width:14px;height:14px;fill:currentColor}
-.lane{flex:1;overflow:hidden;min-width:0;-webkit-mask-image:linear-gradient(90deg,transparent,#000 3%,#000 97%,transparent);mask-image:linear-gradient(90deg,transparent,#000 3%,#000 97%,transparent)}
-.track{display:flex;gap:16px;width:max-content;animation:tick 55s linear infinite}
+.tape .lane{flex:1;overflow:hidden;min-width:0;-webkit-mask-image:linear-gradient(90deg,transparent,#000 3%,#000 97%,transparent);mask-image:linear-gradient(90deg,transparent,#000 3%,#000 97%,transparent)}
+.tape .track{display:flex;width:max-content;padding:0;gap:0;will-change:transform;transform:translate3d(0,0,0);backface-visibility:hidden;animation:tick var(--tick-s,40s) linear infinite}
+.tape .set{display:flex;gap:16px;padding-right:16px;flex:none}
 .tape:hover .track{animation-play-state:paused}
-@keyframes tick{to{transform:translateX(-50%)}}
-@media(prefers-reduced-motion:reduce){.track{animation:none;overflow-x:auto;width:auto;max-width:100%;scrollbar-width:none}}
+@keyframes tick{from{transform:translate3d(0,0,0)}to{transform:translate3d(-50%,0,0)}}
+@media(prefers-reduced-motion:reduce){.tape .track{animation:none!important;will-change:auto;transform:none;overflow-x:auto;width:auto;max-width:100%;scrollbar-width:none}.tape .set+.set{display:none}}
 .chip{display:flex;align-items:center;border:1px solid var(--line);border-left:8px solid var(--accent);height:56px;white-space:nowrap;font-size:1rem;color:var(--ink);text-decoration:none;background:#fff;padding:0;gap:0}
 .chip:hover{text-decoration:none;background:var(--band)}
 .chip>span,.chip>b{padding:0 16px;border-right:1px solid var(--line);height:100%;display:flex;align-items:center;font-weight:500}
 .chip>span:last-child{border-right:0}
 .chip .nm{font-weight:500;max-width:220px;overflow:hidden;text-overflow:ellipsis}
-.chip .u{color:var(--up)}.chip .d{color:var(--dn)}
+.chip .mono{font-variant-numeric:tabular-nums}
+.chip .u{color:var(--up);font-variant-numeric:tabular-nums}.chip .d{color:var(--dn);font-variant-numeric:tabular-nums}
 .up{color:var(--up)}.dn{color:var(--dn)}
 .wrap{display:grid;place-items:center;padding:48px 16px 64px;min-height:calc(100vh - 160px);background:repeating-radial-gradient(circle at 72% 0,rgba(255,255,255,.13) 0 2px,transparent 2px 30px),radial-gradient(circle at 72% 0,#43b6e6 0,#1a7fb5 50%,#0a4a73 90%)}
 .card{width:min(440px,100%);border:2px solid #000;padding:36px 32px 28px;background:#fff}

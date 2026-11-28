@@ -86,17 +86,19 @@ a.prow:hover{text-decoration:none;background:var(--band)}
 .bsehead .glink{color:var(--mut);font-size:13px;font-weight:500;white-space:nowrap}
 .bsehead .me{display:flex;align-items:center;gap:8px;color:var(--ink);text-decoration:none;font-weight:600;font-size:14px}
 .bsehead .me:hover{text-decoration:none}
-/* ticker tape */
+/* ticker tape: two identical .set halves, translate3d(-50%) loops with no gap at the wrap */
 .tape{padding:24px 32px 8px;background:#fff;overflow:hidden}
 .tape .tick-row{display:flex;gap:16px;align-items:stretch;max-width:1240px;margin:0 auto}
 .tick-mkt{flex:none;width:140px;background:#000;color:#fff;font:600 1.05rem var(--sans);padding:0 20px;display:flex;align-items:center;justify-content:space-between;box-shadow:0 6px 14px -6px rgba(0,0,0,.45)}
 .tick-mkt svg{width:14px;height:14px;fill:currentColor}
 .tape .lane{flex:1;overflow:hidden;min-width:0;-webkit-mask-image:linear-gradient(90deg,transparent,#000 3%,#000 97%,transparent);mask-image:linear-gradient(90deg,transparent,#000 3%,#000 97%,transparent)}
-.tape .track{display:flex;gap:16px;width:max-content;padding:0;animation:tick 55s linear infinite}
+.tape .track{display:flex;width:max-content;padding:0;gap:0;will-change:transform;transform:translate3d(0,0,0);backface-visibility:hidden;animation:tick var(--tick-s,40s) linear infinite}
+.tape .set{display:flex;gap:16px;padding-right:16px;flex:none}
 .tape:hover .track{animation-play-state:paused}
-@keyframes tick{to{transform:translateX(-50%)}}
+@keyframes tick{from{transform:translate3d(0,0,0)}to{transform:translate3d(-50%,0,0)}}
 @media(prefers-reduced-motion:reduce){
- .tape .track{animation:none;overflow-x:auto;width:auto;max-width:100%;scrollbar-width:none}
+ .tape .track{animation:none!important;will-change:auto;transform:none;overflow-x:auto;width:auto;max-width:100%;scrollbar-width:none}
+ .tape .set+.set{display:none}
  .chart svg,.pill,button,.tr.go,.tile,.card{transition:none!important}
 }
 .chip{display:flex;align-items:center;border:1px solid var(--line);border-left:8px solid var(--accent);height:56px;white-space:nowrap;font-size:1rem;color:var(--ink);text-decoration:none;background:#fff;border-radius:0;padding:0;gap:0}
@@ -104,7 +106,7 @@ a.prow:hover{text-decoration:none;background:var(--band)}
 .chip>span,.chip>b{padding:0 16px;border-right:1px solid var(--line);height:100%;display:flex;align-items:center;gap:8px;font-weight:500}
 .chip>span:last-child{border-right:0}
 .chip .nm{font-weight:500;max-width:220px;overflow:hidden;text-overflow:ellipsis}
-.chip .mono,.chip .num{font-family:var(--mono);font-weight:400}
+.chip .mono,.chip .num{font-family:var(--mono);font-weight:400;font-variant-numeric:tabular-nums}.chip .u,.chip .d{font-variant-numeric:tabular-nums}
 .chip .u{color:var(--up)}.chip .d{color:var(--dn);font-weight:500}
 @media(max-width:700px){.tick-mkt{width:88px;padding:0 12px;font-size:.95rem}.tape{padding:18px 16px 6px}}
 /* page chrome (in-app + inner pages) */
@@ -625,13 +627,103 @@ function logoImgs(){
  return '<span class="logo-wrap" aria-hidden="true"><img class="logo logo-on-dark" src="/public/bse-logo-light.svg" alt=""><img class="logo logo-on-light" src="/public/bse-logo.svg" alt=""></span>';
 }
 var SEARCH_ICO='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.25 3.75c-3.59 0-6.5 2.91-6.5 6.5s2.91 6.5 6.5 6.5c1.795 0 3.419-.726 4.596-1.904 1.178-1.177 1.904-2.801 1.904-4.596 0-3.59-2.91-6.5-6.5-6.5zm-8.5 6.5c0-4.694 3.806-8.5 8.5-8.5s8.5 3.806 8.5 8.5c0 1.986-.682 3.815-1.824 5.262l4.781 4.781-1.414 1.414-4.781-4.781c-1.447 1.142-3.276 1.824-5.262 1.824-4.694 0-8.5-3.806-8.5-8.5z"/></svg>';
+var TICK_PX_S=50;
+function tapeRows(){return db.companies.filter(function(c){return !c.suspended}).slice().sort(function(a,b){return b.price*b.shares-a.price*a.shares})}
+function chipHtml(c){var x=chg(c);return '<a class=chip href="'+pathOf('co',c.id)+'" data-go="co" data-id="'+c.id+'"><span class=nm>'+esc(c.name)+'</span><span>'+esc(c.ticker)+'</span><span class=mono>'+fp(c.price)+'</span><span class="'+(x>=0?'u':'d')+'">'+(x>=0?'▲':'▼')+' '+Math.abs(x).toFixed(2)+'%</span></a>'}
 function tape(){
  if(SITE!=='bse'||!db.companies.length)return '';
- var rows=db.companies.filter(function(c){return !c.suspended}).slice().sort(function(a,b){return b.price*b.shares-a.price*a.shares});
- var chips=rows.map(function(c){var x=chg(c);return '<a class=chip href="'+pathOf('co',c.id)+'" data-go="co" data-id="'+c.id+'"><span class=nm>'+esc(c.name)+'</span><span>'+esc(c.ticker)+'</span><span class=mono>'+fp(c.price)+'</span><span class="'+(x>=0?'u':'d')+'">'+(x>=0?'▲':'▼')+' '+Math.abs(x).toFixed(2)+'%</span></a>'}).join('');
- return '<div class=tape aria-label="Live market prices"><div class=tick-row><div class=tick-mkt>BSE<svg viewBox="0 0 12 8" aria-hidden="true"><path d="M1 2l5 5 5-5"/></svg></div><div class=lane><div class=track>'+chips+chips+'</div></div></div></div>';
+ var chips=tapeRows().map(chipHtml).join('');
+ if(!chips)return '';
+ return '<div class=tape aria-label="Live market prices"><div class=tick-row><div class=tick-mkt>BSE<svg viewBox="0 0 12 8" aria-hidden="true"><path d="M1 2l5 5 5-5"/></svg></div><div class=lane><div class=track><div class=set>'+chips+'</div><div class=set aria-hidden="true">'+chips+'</div></div></div></div></div>';
 }
-function refreshTape(){var el=$('.tape');if(!el)return;var n=tape();if(n)el.outerHTML=n}
+function reducedTape(){return window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches}
+function tapeProgress(track){
+ var cs=getComputedStyle(track);
+ if(!cs.transform||cs.transform==='none')return 0;
+ var m=new DOMMatrix(cs.transform), half=track.scrollWidth/2;
+ if(half<=0)return 0;
+ var p=(-m.m41)/half;
+ return p-Math.floor(p);
+}
+function fillTapeSets(a,b,lane){
+ var chips=a.querySelectorAll('.chip');
+ if(!chips.length)return false;
+ var seen={}, unit=[];
+ for(var i=0;i<chips.length;i++){
+  var id=chips[i].getAttribute('data-id')||'';
+  if(!id||seen[id])continue;
+  seen[id]=true;unit.push(chips[i]);
+ }
+ if(!unit.length)return false;
+ var grew=false, guard=0;
+ while(a.getBoundingClientRect().width<lane.clientWidth&&guard++<20){
+  for(var j=0;j<unit.length;j++)a.appendChild(unit[j].cloneNode(true));
+  grew=true;
+ }
+ if(grew||a.innerHTML!==b.innerHTML)b.innerHTML=a.innerHTML;
+ return grew;
+}
+function primeTape(progress){
+ var root=$('.tape');if(!root)return;
+ var lane=root.querySelector('.lane'), track=root.querySelector('.track');
+ if(!lane||!track)return;
+ if(reducedTape()){track.style.animation='none';return}
+ var sets=track.querySelectorAll('.set');
+ if(sets.length<2)return;
+ var first=!track.getAttribute('data-primed');
+ var forced=progress!=null;
+ if(!forced)progress=first?0:tapeProgress(track);
+ fillTapeSets(sets[0],sets[1],lane);
+ var half=sets[0].getBoundingClientRect().width;
+ if(half<=0)return;
+ var dur=Math.max(half/TICK_PX_S,1);
+ var prev=parseFloat(getComputedStyle(track).animationDuration)||0;
+ if(!first&&!forced&&Math.abs(prev-dur)<0.05)return;
+ track.style.setProperty('--tick-s',dur+'s');
+ track.style.animationDelay=(-progress*dur)+'s';
+ track.style.animationName='none';
+ void track.offsetWidth;
+ track.style.animationName='';
+ track.setAttribute('data-primed','1');
+}
+function refreshTape(){
+ var el=$('.tape');
+ if(!el)return;
+ var rows=tapeRows();
+ if(!rows.length){el.remove();return}
+ var byId={};for(var i=0;i<rows.length;i++)byId[rows[i].id]=rows[i];
+ var chips=el.querySelectorAll('.chip');
+ if(!chips.length){el.outerHTML=tape();primeTape();return}
+ var ids=rows.map(function(c){return c.id}).join(',');
+ var present=[], seen={};
+ for(var j=0;j<chips.length;j++){
+  var id=chips[j].getAttribute('data-id');
+  if(id&&!seen[id]){seen[id]=true;present.push(id)}
+ }
+ if(present.join(',')!==ids){
+  var track=el.querySelector('.track'), sets=el.querySelectorAll('.set');
+  var progress=track&&track.getAttribute('data-primed')?tapeProgress(track):0;
+  var html=rows.map(chipHtml).join('');
+  if(sets[0])sets[0].innerHTML=html;
+  if(sets[1])sets[1].innerHTML=html;
+  if(track)track.removeAttribute('data-primed');
+  primeTape(progress);
+  return;
+ }
+ for(var k=0;k<chips.length;k++){
+  var c=byId[chips[k].getAttribute('data-id')];if(!c)continue;
+  var x=chg(c);
+  var mono=chips[k].querySelector('.mono');
+  var pctEl=chips[k].querySelector('.u,.d');
+  var price=fp(c.price), chgTxt=(x>=0?'▲':'▼')+' '+Math.abs(x).toFixed(2)+'%';
+  if(mono&&mono.textContent!==price)mono.textContent=price;
+  if(pctEl){
+   if(pctEl.textContent!==chgTxt)pctEl.textContent=chgTxt;
+   var cls=x>=0?'u':'d';
+   if(pctEl.className!==cls)pctEl.className=cls;
+  }
+ }
+}
 function showSuggest(q){
  var box=$('#qsug');if(!box)return;
  q=(q||'').trim().toLowerCase();
@@ -978,7 +1070,11 @@ function render(){
  var nav=hideBar||S.page==='new'||S.page==='edit'||SITE==='bse'?'':'<nav class=tabs>'+tabs().map(function(t){return '<a href="'+pathOf(t[0])+'" data-go="'+t[0]+'" class="'+(S.page===t[0]||(t[0]==='list'&&S.page==='co')?'on':'')+'">'+t[1]+'</a>'}).join('')+'</nav>';
  var body={home:home,dash:dash,list:list,co:coPage,acct:acct,admin:adminPage,new:function(){return companyForm(null)},edit:function(){return co?companyForm(co):coPage()}}[S.page]();
  var y=window.scrollY,old=$('.bar'),hid=!!(old&&old.hidden),f=document.activeElement&&document.activeElement.id,sel=f&&document.activeElement.selectionStart;
- $('#app').innerHTML=siteHead()+(S.page==='home'?homeNotice():'')+tape()+(S.page==='home'?homeNote():'')+bar+nav+body+siteFoot()+dockNav();
+ var keep=$('.tape');
+ $('#app').innerHTML=siteHead()+(S.page==='home'?homeNotice():'')+(keep?'<div id=tape-slot></div>':tape())+(S.page==='home'?homeNote():'')+bar+nav+body+siteFoot()+dockNav();
+ if(keep&&$('#tape-slot'))$('#tape-slot').replaceWith(keep);
+ if(keep)refreshTape();
+ primeTape();
  if(S.page==='home'){homeWire();homeSpy()}
  if(hid&&$('.bar'))$('.bar').hidden=true;
  if(f&&$('#'+f)){var el=$('#'+f);el.focus();try{if(sel!=null)el.setSelectionRange(sel,sel)}catch(e){}}
@@ -1026,7 +1122,11 @@ document.addEventListener('keydown',function(e){
  }
 });
 render();
+var tapeResizeT;
+window.addEventListener('resize',function(){clearTimeout(tapeResizeT);tapeResizeT=setTimeout(primeTape,120)});
+if(document.fonts&&document.fonts.ready)document.fonts.ready.then(function(){primeTape()});
 // the market moves every two seconds on the server; the page follows it
+
 var busy=false;
 setInterval(function(){
  if(busy||document.hidden)return;busy=true;
