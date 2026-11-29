@@ -42,6 +42,7 @@ import { changeUsername } from "./account-settings";
 import { hit, limitedResponse } from "./ratelimit";
 import { DevError, connectedApps, connectedAppsHtml, devRoute, revokeFromAccount, type Deps as DevDeps, type TradeResult } from "./markets-dev";
 import { pressRoute } from "./markets-press";
+import { b40Enabled, b40Route, setB40Enabled } from "./markets-b40";
 import { NAME_MAX, feature, hasBlockedPhrase, settings } from "./settings";
 import { MONEY_ICON } from "./tidy";
 
@@ -392,6 +393,7 @@ async function state(viewer: Viewer | undefined) {
 		money: { on, name: coinName(), disclaimer: on && me && !me.accepted ? disclaimerText() : null },
 		sectors: SECTORS,
 		crypto: await cryptoPublic(viewer),
+		b40: await b40Enabled(),
 		// the instance's own checkmark art (verified-art.ts), the pictures the rest of the site shows
 		checks: { blue: art("blue"), gold: art("gold"), grey: art("grey") },
 	};
@@ -817,6 +819,10 @@ const ADMIN: Record<string, (b: any, v: Viewer) => Promise<unknown>> = {
 		await setState(SETTING_KEYS.perDay, perDay);
 		await setState(SETTING_KEYS.startCap, cap);
 		await log(`CRYPTO SETTINGS fee ${fmt(fee)} · creator ${pctv}% · ${perDay}/day · start cap ${fmt(cap)} · launches ${b.launchOn === false || b.launchOn === 0 || b.launchOn === "0" ? "off" : "on"}`, v);
+	},
+	async b40Settings(b, v) {
+		await setB40Enabled(!!b.on && b.on !== 0 && b.on !== "0");
+		await log(b.on && b.on !== 0 && b.on !== "0" ? "B40 PAGE ON" : "B40 PAGE OFF", v);
 	},
 	async clearLogo(b, v) {
 		const c = await company(b.id);
@@ -1559,7 +1565,8 @@ button.danger:hover{background:#fdecec}
 .toc{display:flex;flex-wrap:wrap;gap:6px 18px;margin:14px 0 4px;padding:10px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
 .doc ol{padding-left:22px}.doc li{margin:4px 0}
 @media(max-width:700px){.kv{grid-template-columns:1fr}.btns{flex-direction:column}}`;
-const AUTH_NAV = `<nav class="hnav" aria-label="Primary"><a href="/markets">Listings</a><a href="/crypto">Crypto</a><a href="/portfolio">Trading</a><a href="/overview">Market Data</a><a href="/developers">Developers</a></nav>`;
+const authNav = (b40: boolean) => `<nav class="hnav" aria-label="Primary"><a href="/markets">Listings</a><a href="/crypto">Crypto</a><a href="/portfolio">Trading</a><a href="/overview">Market Data</a>${b40 ? '<a href="/b40">B40</a>' : ""}<a href="/developers">Developers</a></nav>`;
+const siteFooter = (b40: boolean) => `<p class="fine"><a href="/">${esc(BSE_NAME)}</a> · <a href="/press">Press</a>${b40 ? ' · <a href="/b40">B40</a>' : ""} · <a href="/developers">Developers</a> · © 2026 Bloxburg Stock Exchange. Independent community project. Not affiliated with Roblox, Welcome to Bloxburg or the NYSE.</p>`;
 async function accountMe(viewer: Viewer): Promise<{ name: string; avatar: string; sq: boolean }> {
 	const [u] = await sql`select coalesce(nullif(u.bse_name, ''), u.name) as name,
 		u.bse_avatar_url as avatar_url,
@@ -1598,6 +1605,7 @@ ${opts.image ? `<meta property="og:image" content="${esc(opts.image)}">
 <meta name="twitter:title" content="${esc(title)}">
 <meta name="twitter:description" content="${esc(desc)}">`
 		: "";
+	const showB40 = await b40Enabled();
 	const html = `<!DOCTYPE html>
 <html lang="en" data-theme="light" data-site="bse"${opts.page ? ` data-page="${esc(opts.page)}"` : ""}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>${esc(title)}</title>
@@ -1610,12 +1618,12 @@ ${opts.referrer ? `<meta name="referrer" content="${esc(opts.referrer)}">` : ""}
 ${opts.extraHead ?? ""}
 <style>${LOGIN_CSS}${opts.wide ? DEV_CSS : ""}${opts.extraCss ?? ""}</style></head>
 <body>
-<header class="bsehead"><a class="wordmark" href="/" aria-label="${esc(BSE_SHORT)}">${BSE_WORDMARK}<span class="bname">${esc(BSE_NAME)}</span></a>${AUTH_NAV}<div class="grow"></div>${chip}</header>
+<header class="bsehead"><a class="wordmark" href="/" aria-label="${esc(BSE_SHORT)}">${BSE_WORDMARK}<span class="bname">${esc(BSE_NAME)}</span></a>${authNav(showB40)}<div class="grow"></div>${chip}</header>
 ${tape}
 <div class="wrap${opts.wide ? " wide" : ""}"><main class="card${opts.wide ? " wide" : ""}">
 ${main}
 </main></div>
-<p class="fine"><a href="/">${esc(BSE_NAME)}</a> · <a href="/press">Press</a> · <a href="/developers">Developers</a> · © 2026 Bloxburg Stock Exchange. Independent community project. Not affiliated with Roblox, Welcome to Bloxburg or the NYSE.</p>
+${siteFooter(showB40)}
 </body></html>`;
 	const headers = new Headers({ "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
 	if (opts.referrer) headers.set("referrer-policy", opts.referrer);
@@ -2336,6 +2344,8 @@ export async function bseSite(req: Request, opts: { ip: string }): Promise<Respo
 		csrfOk: (r, v, token) => isOwnOrigin(r.headers.get("origin")) && r.headers.get("origin") === requestOrigin(r) && sameCsrf(token, v.csrf),
 	});
 	if (press) return press;
+	const b40 = await b40Route(req, p, viewer, { page: bsePage });
+	if (b40) return b40;
 	const dev = await devRoute(req, p, viewer, devDeps(opts.ip, viewer));
 	if (dev) return dev;
 	if (p === MARKETS_PATH || p.startsWith(`${MARKETS_PATH}/`)) {

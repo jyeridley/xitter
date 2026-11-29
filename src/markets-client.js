@@ -756,7 +756,7 @@ function showSuggest(q){
 function siteFoot(){
  var note=checkNote();
  if(SITE!=='bse')return note;
- var links='<a href="/" data-go="home">Home</a><a href="/markets" data-go="list">Listings</a><a href="/crypto" data-go="crypto">Crypto</a><a href="/overview" data-go="dash">Market Data</a><a href="/press">Press</a><a href="/developers">Developers</a>'
+ var links='<a href="/" data-go="home">Home</a><a href="/markets" data-go="list">Listings</a><a href="/crypto" data-go="crypto">Crypto</a><a href="/overview" data-go="dash">Market Data</a>'+(db.b40?'<a href="/b40">B40</a>':'')+'<a href="/press">Press</a><a href="/developers">Developers</a>'
   +(db.me?'<a href="/portfolio" data-go="acct">Portfolio</a>':'<a href="'+esc(signInHref())+'">Sign in</a>')
   +(db.me&&db.me.canList?'<a href="/new" data-go="new">List a company</a>':'')+(db.me?'<a href="/crypto/new" data-go="launch">Launch a memecoin</a>':'');
  return '<footer class=bsefoot><a class="wordmark brand" href="/" data-go="home" aria-label="'+esc(BSE_SHORT)+'">'+logoImgs()+'</a><div class=flinks>'+links+'</div>'+note+'<div class=fine><span>© 2026 Bloxburg Stock Exchange · BloxburgStockExchange.Org</span><span>Independent community project. Not affiliated with Roblox, Welcome to Bloxburg or the NYSE.</span></div></footer>';
@@ -1043,7 +1043,7 @@ function act(action,body,ask){if(ask&&!confirm(ask))return Promise.resolve();
 function adminPage(){
  if(!db.admin)return '<main><div class="card empty"><h2>Staff only</h2><p>The market\'s admin panel is for '+esc(db.instance)+' staff with the admin role.</p></div></main>';
  if(!AD){api('admin').then(function(r){AD=r;render()},function(e){AD={accounts:[],logs:[],error:e.message};render()});return '<main><div class=note>Loading…</div></main>'}
- return '<main class=ad>'+moneyBanner()+'<div class=adgrid>'+adPress()+adCo()+adCoin()+adCrypto()+adCtl()+adEvents()+adHl()
+ return '<main class=ad>'+moneyBanner()+'<div class=adgrid>'+adPress()+adCo()+adCoin()+adCrypto()+adB40()+adCtl()+adEvents()+adHl()
  +'<details class="card full"'+(S.openAcc!==false?' open':'')+' data-d=acc><summary>Users ('+AD.accounts.length+')</summary><br>'+adAcc()+'</details>'
  +'<details class="card full"'+(S.openLog?' open':'')+' data-d=log><summary>Activity log</summary><br>'+adLog()+'</details></div></main>'}
 function adPress(){return '<div class=card><h3>Press</h3><p class=note>Write and publish posts on the Press page, in Markdown.</p><p><a class="small primary" href="/admin/press">Manage press posts</a></p></div>'}
@@ -1073,6 +1073,10 @@ function editForm(c){return '<div class="card full" style="border-color:var(--ac
  +'<div class=row style="align-items:center">'+logo(c,'lg')+'<label class=f style="flex:2 1 200px;margin:0"><span>Logo</span><input id=el type=file accept="image/png,image/jpeg,image/gif,image/webp"></label></div><br>'
  +'<div class=row><button class=primary data-a=saveEdit>Save changes</button><button data-a=cancelEdit>Cancel</button><button data-a=clearLogo data-id="'+c.id+'">Remove logo</button></div></div>'}
 function opts(){return db.companies.map(function(c){return '<option value="'+c.id+'">'+esc(c.ticker)+(isCoin(c)?' (coin)':'')+' · '+fp(c.price)+'</option>'}).join('')}
+function adB40(){var on=!!db.b40;
+ return '<div class=card><h3>B40 market data</h3><div class=note style="margin-bottom:8px">A read-only page of an external market index. It is not traded on the BSE. When this is on, /b40 and a nav link appear. When it is off, those URLs return 404 and the link is hidden.</div>'
+ +'<div class=row><label class=lbl style="flex:0 0 auto;display:flex;gap:6px;align-items:center"><input type=checkbox id=b40on'+(on?' checked':'')+' style="width:auto;min-height:0"> Show the B40 page</label></div>'
+ +'<div class=row><button class=primary data-a=saveB40>Save</button></div></div>'}
 function adCtl(){var o=opts();
  return '<div class=card><h3>Market controls</h3>'
  +'<div class=row><input id=mp type=number min=0 step=0.1 placeholder="% for whole market"><button data-a=mkt data-sign=-1>Crash all stocks</button><button class=primary data-a=mkt data-sign=1>Boost all stocks</button></div>'
@@ -1118,6 +1122,7 @@ var ADMIN={
  delist:function(id){var c=C(id);act('delistCoin',{id:id},c&&c.delisted?null:'Delist '+(c?c.ticker:'this coin')+'? It leaves the lists and trading stops. Holdings stay on record.')},
  listCoin:function(){var name=V('#kn').trim(),tk=V('#kt').trim().toUpperCase(),price=+V('#kp'),sup=+V('#ks');if(!name||!tk||!(price>0)||!(sup>0))return toast('Enter name, ticker, price and supply',true);if(CT(tk))return toast('Ticker already listed',true);readFile($('#kl')).then(function(logo){return act('listCoin',{name:name,ticker:tk,type:V('#kty'),price:price,supply:sup,description:V('#kd'),owner:V('#ko').trim(),verified:$('#kv').checked,stable:$('#kst').checked,logo:logo})},function(e){toast(e.message,true)})},
  saveCrypto:function(){act('cryptoSettings',{launchOn:$('#xon').checked,fee:+V('#xfee'),creatorPct:+V('#xpct'),perDay:+V('#xday'),startCap:+V('#xcap')})},
+ saveB40:function(){act('b40Settings',{on:$('#b40on').checked})},
  verifyCo:function(id,el){var on=el.getAttribute('data-on')==='1';act('verifyCompany',{id:id,on:on},on?null:'Remove the gold checkmark from this company?')},
  verifyUser:function(id,el){var on=el.getAttribute('data-on')==='1';act('verifyUser',{id:id,on:on},on?null:'Remove this account\'s checkmark on the exchange?')},
  filterco:function(_,el){S.coFilter=el.getAttribute('data-filter')||'';render()},
@@ -1142,6 +1147,7 @@ function tabs(){return [['dash','Overview'],['list','Markets'],['crypto','Crypto
 function bseNav(){
  var P=S.page,cc=P==='co'&&isCoin(C(S.cid)),L=[['list','Listings',P==='list'||(P==='co'&&!cc)||P==='new'||P==='edit'],['crypto','Crypto',P==='crypto'||P==='launch'||cc],['acct','Trading',P==='acct'],['dash','Market Data',P==='dash']];
  var h=L.map(function(t){return '<a href="'+pathOf(t[0])+'" data-go="'+t[0]+'" class="'+(t[2]?'on':'')+'">'+t[1]+'</a>'}).join('');
+ if(db.b40)h+='<a href="/b40">B40</a>';
  h+='<a href="/developers">Developers</a>';
  return h;
 }
