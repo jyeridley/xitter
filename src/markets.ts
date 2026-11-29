@@ -1454,8 +1454,6 @@ a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid var(-
 .pfp-edit img.hero{width:88px;height:88px;border-radius:50%;object-fit:cover;border:1px solid var(--line);background:var(--band);flex:0 0 auto}
 .pfp-edit img.hero.sq{border-radius:8px}
 .pfp-edit .col{flex:1;min-width:0}
-.banner-edit{margin:0 0 18px}
-.banner-edit img.ban{width:100%;height:100px;object-fit:cover;background:var(--band);border:1px solid var(--line);display:block;margin-bottom:10px}
 .file input[type=file]{padding:8px 0;border:0;min-height:0;box-shadow:none;background:transparent}
 .file input[type=file]:focus{box-shadow:none;border:0}
 .app-ico{width:40px;height:40px;object-fit:cover;border:1px solid var(--line);background:var(--band);flex:0 0 auto}
@@ -1490,7 +1488,7 @@ input:focus{outline:0;border-color:#000;box-shadow:0 0 0 3px var(--accent)}
 .error{color:var(--dn);margin:0 0 14px;font-size:14px}
 button{width:100%;min-height:48px;border:2px solid #000;border-radius:0;background:#000;color:#fff;font:600 1rem var(--sans);cursor:pointer;margin-top:4px}
 button:hover{background:#222}
-.pfp-edit button,form[action="/account/avatar"] button,form[action="/account/banner"] button,.conn .btn,.conn button{width:auto;min-width:140px}
+.pfp-edit button,form[action="/account/avatar"] button,.conn .btn,.conn button{width:auto;min-width:140px}
 .pfp-edit .col button{display:inline-flex;margin:6px 8px 0 0}
 .links{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:16px 0 0;font-size:13px}
 .links a{color:var(--deep)}
@@ -1565,6 +1563,42 @@ button.danger:hover{background:#fdecec}
 .toc{display:flex;flex-wrap:wrap;gap:6px 18px;margin:14px 0 4px;padding:10px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
 .doc ol{padding-left:22px}.doc li{margin:4px 0}
 @media(max-width:700px){.kv{grid-template-columns:1fr}.btns{flex-direction:column}}`;
+
+const ACCOUNT_CSS = `
+ .wrap.wide .card.wide{width:min(760px,100%);max-width:760px}
+.acct-page{max-width:none}
+.acct-page h1{margin:0 0 4px;font-size:2rem}
+.acct-page .lede{margin:0 0 26px;color:var(--mut);font-size:15px}
+.acct-flash{padding:10px 14px;margin:0 0 22px;font-size:14px;border:1px solid var(--line);border-left-width:4px}
+.acct-flash.ok{border-left-color:var(--up);color:var(--up);background:#f3fbf6}
+.acct-flash.error{border-left-color:var(--dn);color:var(--dn);background:#fdf4f4}
+.acct-id{display:flex;align-items:center;gap:16px;margin:0 0 26px;padding:0 0 22px;border-bottom:1px solid var(--line)}
+.acct-id .hero{width:72px;height:72px;border-radius:50%;object-fit:cover;border:1px solid var(--line);background:var(--band);flex:0 0 auto}
+.acct-id .hero.sq{border-radius:8px}
+.acct-nm{display:flex;align-items:center;gap:6px;font-size:1.25rem;font-weight:800;letter-spacing:-.02em;color:var(--ink);line-height:1.2}
+.acct-nm .acct-check{width:18px;height:18px;flex:0 0 auto;display:block}
+.acct-handle{margin-top:4px;color:var(--mut);font-size:14px;font-weight:500}
+.acct-sec{margin:0 0 16px;padding:22px 24px;border:1px solid var(--line);background:#fff}
+.acct-sec h2{margin:0 0 6px;padding:0;border:0;font-size:1.05rem;font-weight:800;letter-spacing:-.02em}
+.acct-sec h3{margin:18px 0 8px;font-size:14px;font-weight:700;color:var(--ink)}
+.acct-sec .note{margin:0 0 16px}
+.acct-sec .fields{max-width:420px}
+.acct-sec .fields label{margin:0 0 16px}
+.acct-page .acct-sec button,.acct-page .acct-sec .btn{width:auto;min-width:148px;margin-top:4px}
+.acct-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:4px}
+.acct-sec .pfp-edit{margin:0}
+.acct-sec .pfp-edit img.hero{width:96px;height:96px}
+.acct-sec .links{margin:8px 4px 0}
+.acct-foot{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:20px 4px 0;font-size:13px}
+.acct-foot a{color:var(--deep)}
+@media(max-width:700px){
+.acct-sec{padding:18px 16px}
+.acct-id{align-items:center}
+.pfp-edit{flex-direction:column}
+.acct-actions,.conn{align-items:stretch}
+.acct-page .acct-sec button,.acct-page .acct-sec .btn{width:100%;min-width:0}
+}`;
+
 const authNav = (b40: boolean) => `<nav class="hnav" aria-label="Primary"><a href="/markets">Listings</a><a href="/crypto">Crypto</a><a href="/portfolio">Trading</a><a href="/overview">Market Data</a>${b40 ? '<a href="/b40">B40</a>' : ""}<a href="/developers">Developers</a></nav>`;
 const siteFooter = (b40: boolean) => `<p class="fine"><a href="/">${esc(BSE_NAME)}</a> · <a href="/press">Press</a>${b40 ? ' · <a href="/b40">B40</a>' : ""} · <a href="/developers">Developers</a> · © 2026 Bloxburg Stock Exchange. Independent community project. Not affiliated with Roblox, Welcome to Bloxburg or the NYSE.</p>`;
 async function accountMe(viewer: Viewer): Promise<{ name: string; avatar: string; sq: boolean }> {
@@ -1880,57 +1914,75 @@ const ACCOUNT_NOTES: Record<string, [string, boolean]> = {
 	saved: ["Your profile is saved.", false],
 	picset: ["Your profile picture is saved.", false],
 	picgone: ["Your profile picture is removed.", false],
-	bannerset: ["Your banner is saved.", false],
-	bannergone: ["Your banner is removed.", false],
 	handleok: ["Your handle is changed.", false],
 	handlebad: ["That handle couldn't be used.", true],
 	namebad: ["That name couldn't be used.", true],
 	picbad: ["That image couldn't be used.", true],
 };
+function accountCheck(type: string | null | undefined): string {
+	const kind = artType(type);
+	const src = kind ? art(kind) : null;
+	if (!src) return "";
+	const label = kind === "gold" ? "Verified organization" : kind === "grey" ? "Government account" : "Verified account";
+	return `<img class="acct-check" src="${esc(src)}" alt="${esc(label)}" title="${esc(label)}">`;
+}
 async function accountPage(req: Request, viewer: Viewer, error = ""): Promise<Response> {
 	const [u] = await sql`select u.screen_name, u.name, u.bse_only, u.discord_id, u.discord_avatar, u.discord_linked_at, u.bse_passwordless,
-			u.bse_avatar_url, u.bse_banner_url, u.bse_bio, u.bse_name, u.bse_verified_type
+			u.bse_avatar_url, u.bse_name, u.bse_verified_type
 		from users u where u.id = ${viewer.id}::bigint`;
 	const m = ACCOUNT_NOTES[new URL(req.url).searchParams.get("m") ?? ""];
-	const note = error ? `<p class="error" role="alert">${esc(error)}</p>` : m ? `<p class="${m[1] ? "error" : "ok"}" role="status">${esc(m[0])}</p>` : "";
+	const note = error ? `<p class="acct-flash error" role="alert">${esc(error)}</p>` : m ? `<p class="acct-flash ${m[1] ? "error" : "ok"}" role="status">${esc(m[0])}</p>` : "";
 	const csrfIn = `<input type="hidden" name="csrf" value="${esc(viewer.csrf)}">`;
 	const display = String(u.bse_name || u.name);
 	const pic = pfpOf(u.bse_avatar_url);
 	const sq = squareBadge(u.bse_verified_type);
-	const banner = u.bse_banner_url as string | null;
-	const profile = `<h2>Profile</h2>
-<p class="note">This is your BSE profile.</p>
-${banner ? `<div class="banner-edit"><img class="ban" src="${esc(banner)}" alt=""></div>` : ""}
-<div class="pfp-edit"><img class="hero${sq ? " sq" : ""}" src="${esc(pic)}" alt="">
-<div class="col">
-<form method="post" action="/account/avatar" enctype="multipart/form-data">${csrfIn}
-<label class="file"><span>Profile picture</span><input type="file" name="avatar" accept="image/png,image/jpeg,image/gif,image/webp" required></label>
-<button type="submit" class="sm">Upload picture</button>
-</form>
-${u.bse_avatar_url ? `<form method="post" action="/account/avatar" style="margin-top:8px">${csrfIn}<input type="hidden" name="remove" value="1"><button type="submit" class="sm alt">Remove picture</button></form>` : `<p class="note" style="margin:8px 0 0">PNG, JPEG, GIF or WebP, under 2 MB.</p>`}
-</div></div>
-<form method="post" action="/account/banner" enctype="multipart/form-data">${csrfIn}
-<label class="file"><span>Banner</span><input type="file" name="banner" accept="image/png,image/jpeg,image/gif,image/webp" required></label>
-<button type="submit" class="sm">Upload banner</button>
-${banner ? `</form><form method="post" action="/account/banner" style="margin-top:8px">${csrfIn}<input type="hidden" name="remove" value="1"><button type="submit" class="sm alt">Remove banner</button>` : ""}
-</form>
-<form method="post" action="/account/profile">${csrfIn}
+	const linkedOn = u.discord_linked_at
+		? new Date(u.discord_linked_at).toLocaleDateString("en-AU", { timeZone: "Australia/Brisbane", day: "numeric", month: "short", year: "numeric" })
+		: "";
+	const identity = `<div class="acct-id"><img class="hero${sq ? " sq" : ""}" src="${esc(pic)}" alt="">
+<div><div class="acct-nm"><span>${esc(display)}</span>${accountCheck(u.bse_verified_type)}</div><div class="acct-handle">@${esc(u.screen_name)}</div></div></div>`;
+	const profile = `<section class="acct-sec" id="profile">
+<h2>Profile</h2>
+<p class="note">Your name and handle as they appear on the exchange.</p>
+<form class="fields" method="post" action="/account/profile">${csrfIn}
 <label><span>Display name</span><input name="name" value="${esc(display)}" maxlength="${NAME_MAX}" required></label>
 ${u.bse_only ? `<label><span>Handle</span><span class="at"><b>@</b><input name="username" value="${esc(u.screen_name)}" autocomplete="username" autocapitalize="off" spellcheck="false" minlength="3" maxlength="15" pattern="@?[A-Za-z0-9_]{3,15}" required></span><small>3–15 letters, digits or underscores. A handle that's already taken can't be used. You can change it a few times a day.</small></label>` : `<p class="note">Handle <b>@${esc(u.screen_name)}</b> · this is the name you sign in with.</p>`}
-<label><span>Bio</span><textarea name="bio" maxlength="160" placeholder="A line about you, shown on your account.">${esc(u.bse_bio || "")}</textarea></label>
 <button type="submit">Save profile</button>
-</form>`;
+</form>
+</section>`;
+	const avatar = `<section class="acct-sec" id="avatar">
+<h2>Avatar</h2>
+<p class="note">Shown next to your name on companies, trades and your portfolio. PNG, JPEG, GIF or WebP, under 2 MB.</p>
+<div class="pfp-edit"><img class="hero${sq ? " sq" : ""}" src="${esc(pic)}" alt="">
+<div class="col">
+<form id="av-up" method="post" action="/account/avatar" enctype="multipart/form-data">${csrfIn}
+<label class="file"><span>Profile picture</span><input type="file" name="avatar" accept="image/png,image/jpeg,image/gif,image/webp" required></label>
+</form>
+${u.bse_avatar_url ? `<form id="av-rm" method="post" action="/account/avatar">${csrfIn}<input type="hidden" name="remove" value="1"></form>` : ""}
+<div class="acct-actions"><button type="submit" class="sm" form="av-up">Upload picture</button>
+${u.bse_avatar_url ? `<button type="submit" class="sm alt" form="av-rm">Remove picture</button>` : ""}
+</div>
+</div></div>
+</section>`;
 	const discordBlock = u.discord_id
-		? `<div class="conn"><div class="linked dc" style="margin:0"><img src="${esc(u.discord_avatar || DEFAULT_PFP)}" alt=""><div><b>Discord</b><div class="note">Linked ${esc(new Date(u.discord_linked_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }))}. "Sign in with Discord" signs in to this account.</div></div></div>
+		? `<div class="conn"><div class="linked dc" style="margin:0"><img src="${esc(u.discord_avatar || DEFAULT_PFP)}" alt=""><div><b>Discord</b><div class="note">Linked ${esc(linkedOn)}. "Sign in with Discord" signs in to this account.</div></div></div>
 <form method="post" action="/account/discord/unlink">${csrfIn}<button type="submit" class="sm alt">Unlink</button></form></div>`
 		: `<div class="conn"><div><b>Discord</b><div class="note">Optional. Only your Discord name and picture are read.</div></div><a class="btn sm discord" href="/auth/discord/start?link=1" style="margin-top:0">${DISCORD_MARK}Link</a></div>`;
-	const passwordForm = `<h2>Password</h2><p class="note">This account was made with Discord and has no password. Add one to also sign in with your handle.</p>
-<form method="post" action="/account/password">${csrfIn}<label><span>Password</span><input class="pw" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="256" required></label><label><span>Confirm password</span><input class="pw" name="password2" type="password" autocomplete="new-password" minlength="8" maxlength="256" required></label><button type="submit">Save password</button></form>`;
-	const connected = (discordOn() || u.discord_id) ? `<h2>Connected accounts</h2>${discordBlock}` : "";
-	const apps = connectedAppsHtml(await connectedApps(viewer.id), viewer, devDeps("", viewer));
-	const main = `<h1>Your account</h1>${note}${profile}${connected}${u.bse_passwordless ? passwordForm : ""}${apps}
-<p class="links"><a href="/portfolio">Portfolio</a><a href="/logout">Sign out</a></p>`;
-	return bsePage(`Account · ${BSE_SHORT}`, main, { viewer });
+	const passwordBody = u.bse_passwordless
+		? `<p class="note">This account was made with Discord and has no password. Add one to also sign in with your handle.</p>
+<form class="fields" method="post" action="/account/password">${csrfIn}<label><span>Password</span><input class="pw" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="256" required></label><label><span>Confirm password</span><input class="pw" name="password2" type="password" autocomplete="new-password" minlength="8" maxlength="256" required></label><button type="submit">Save password</button></form>`
+		: `<p class="note">You sign in with your handle and password.</p>`;
+	const security = `<section class="acct-sec" id="security">
+<h2>Password &amp; security</h2>
+${passwordBody}
+${(discordOn() || u.discord_id) ? `<h3>Sign-in methods</h3>${discordBlock}` : ""}
+</section>`;
+	const apps = `<section class="acct-sec" id="apps">${connectedAppsHtml(await connectedApps(viewer.id), viewer, devDeps("", viewer))}</section>`;
+	const main = `<div class="acct-page"><h1>Account settings</h1>
+<p class="lede">Your name, picture and sign-in on the Bloxburg Stock Exchange.</p>
+${note}${identity}${profile}${avatar}${security}${apps}
+<p class="acct-foot"><a href="/portfolio">Portfolio</a><a href="/logout">Sign out</a></p></div>`;
+	return bsePage(`Account · ${BSE_SHORT}`, main, { viewer, wide: true, extraCss: ACCOUNT_CSS, page: "account" });
 }
 async function saveProfile(viewer: Viewer, form: FormData): Promise<string> {
 	const inst = settings().instance_name;
@@ -1941,9 +1993,6 @@ async function saveProfile(viewer: Viewer, form: FormData): Promise<string> {
 	catch (e) { if (e instanceof Refusal) return "namebad"; throw e; }
 	if ([...name].length < 1) return "namebad";
 	if (blockedNameIn(name) || hateInName(name) || forbiddenText(name)) return "namebad";
-	let bio: string;
-	try { bio = cleanText(form.get("bio") ?? "", 160); }
-	catch (e) { if (e instanceof Refusal) return "namebad"; throw e; }
 	const [u] = await sql`select bse_only from users where id = ${viewer.id}::bigint`;
 	if (u?.bse_only) {
 		const wanted = String(form.get("username") ?? "").trim().replace(/^@/, "");
@@ -1951,38 +2000,34 @@ async function saveProfile(viewer: Viewer, form: FormData): Promise<string> {
 			const problem = await changeUsername(viewer, wanted);
 			if (problem) return "handlebad";
 		}
-		await sql`update users set name = ${name}, bse_bio = ${bio}, bse_name = null where id = ${viewer.id}::bigint`;
+		await sql`update users set name = ${name}, bse_name = null where id = ${viewer.id}::bigint`;
 	} else {
-		await sql`update users set bse_name = ${name}, bse_bio = ${bio} where id = ${viewer.id}::bigint`;
+		await sql`update users set bse_name = ${name} where id = ${viewer.id}::bigint`;
 	}
 	void inst;
 	changed++;
 	return "saved";
 }
-async function savePicture(viewer: Viewer, form: FormData, which: "avatar" | "banner"): Promise<string> {
-	const col = which === "avatar" ? "bse_avatar_url" : "bse_banner_url";
-	const [cur] = which === "avatar"
-		? await sql`select bse_avatar_url as url from users where id = ${viewer.id}::bigint`
-		: await sql`select bse_banner_url as url from users where id = ${viewer.id}::bigint`;
+async function savePicture(viewer: Viewer, form: FormData): Promise<string> {
+	const [cur] = await sql`select bse_avatar_url as url from users where id = ${viewer.id}::bigint`;
 	if (String(form.get("remove") ?? "") === "1") {
-		if (which === "avatar") await sql`update users set bse_avatar_url = null where id = ${viewer.id}::bigint`;
-		else await sql`update users set bse_banner_url = null where id = ${viewer.id}::bigint`;
+		await sql`update users set bse_avatar_url = null where id = ${viewer.id}::bigint`;
 		removeStoredPhoto(cur?.url);
 		changed++;
-		return which === "avatar" ? "picgone" : "bannergone";
+		return "picgone";
 	}
-	const file = form.get(which === "avatar" ? "avatar" : "banner");
+	const file = form.get("avatar");
 	if (!(file instanceof File) || !file.size) return "picbad";
-	const stored = await storeAccountPhoto(viewer.id, Buffer.from(await file.arrayBuffer()), which === "avatar" ? "pfp" : "banner");
+	const stored = await storeAccountPhoto(viewer.id, Buffer.from(await file.arrayBuffer()), "pfp");
 	if ("error" in stored) return "picbad";
-	const url = which === "avatar" ? `/media/${stored.id}` : `/media/banner/${stored.id}`;
-	if (which === "avatar") await sql`update users set bse_avatar_url = ${url} where id = ${viewer.id}::bigint`;
-	else await sql`update users set bse_banner_url = ${url} where id = ${viewer.id}::bigint`;
+	const url = `/media/${stored.id}`;
+	await sql`update users set bse_avatar_url = ${url} where id = ${viewer.id}::bigint`;
 	if (cur?.url && cur.url !== url) removeStoredPhoto(cur.url);
 	changed++;
-	return which === "avatar" ? "picset" : "bannerset";
+	return "picset";
 }
 async function bseAccountRoute(req: Request, viewer: Viewer | undefined, p: string): Promise<Response> {
+	if (p === "/account/banner") return new Response("Not found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
 	if (!viewer) return Response.redirect(`/login?next=${encodeURIComponent("/account")}`, 302);
 	if (p === "/account" || p === "/settings") {
 		if (req.method !== "GET" && req.method !== "HEAD") return new Response("method not allowed", { status: 405 });
@@ -1993,8 +2038,7 @@ async function bseAccountRoute(req: Request, viewer: Viewer | undefined, p: stri
 	const origin = req.headers.get("origin");
 	if (!form || origin !== requestOrigin(req) || !sameCsrf(String(form.get("csrf") ?? ""), viewer.csrf)) return new Response("This form expired. Go back and try again.", { status: 403 });
 	if (p === "/account/profile") return Response.redirect(`/account?m=${await saveProfile(viewer, form)}`, 303);
-	if (p === "/account/avatar") return Response.redirect(`/account?m=${await savePicture(viewer, form, "avatar")}`, 303);
-	if (p === "/account/banner") return Response.redirect(`/account?m=${await savePicture(viewer, form, "banner")}`, 303);
+	if (p === "/account/avatar") return Response.redirect(`/account?m=${await savePicture(viewer, form)}`, 303);
 	if (p === "/account/password") {
 		const pw = String(form.get("password") ?? ""), pw2 = String(form.get("password2") ?? "");
 		if (pw.length < 8 || pw.length > 256 || pw !== pw2) return Response.redirect("/account?m=pwbad", 303);
